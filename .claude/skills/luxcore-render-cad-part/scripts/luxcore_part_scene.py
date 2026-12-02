@@ -315,6 +315,87 @@ def is_material_spec(name):
         return False
 
 
+def read_env_rows(path):
+    """Mean linear RGB of each row of an equirectangular .hdr (RGBE) or .exr map, top row first.
+    .hdr is decoded here (numpy speeds it up if present); .exr needs the OpenEXR module.
+    Returns None when the file cannot be read."""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        if ext == ".exr":
+            import OpenEXR  # optional: pip install OpenEXR
+            import numpy as np
+            ch = OpenEXR.File(path).channels()
+            rgb = ch["RGB"].pixels if "RGB" in ch else np.dstack([ch[c].pixels for c in "RGB"])
+            return [tuple(float(x) for x in r) for r in rgb.astype("float64").mean(axis=1)]
+        if ext != ".hdr":
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+        pos = 0
+        while True:
+            end = data.index(b"\n", pos)
+            line, pos = data[pos:end], end + 1
+            if line[:2] in (b"-Y", b"+Y"):
+                p = line.split()
+                h, w = int(p[1]), int(p[3])
+                break
+        rows = []
+        for _ in range(h):
+            if data[pos] == 2 and data[pos + 1] == 2:  # new-style RLE scanline
+                pos += 4
+                chans = []
+                for _c in range(4):
+                    buf, x = bytearray(), 0
+                    while x < w:
+                        n = data[pos]; pos += 1
+                        if n > 128:
+                            n -= 128; buf += bytes([data[pos]]) * n; pos += 1
+                        else:
+                            buf += data[pos:pos + n]; pos += n
+                        x += n
+                    chans.append(buf)
+                r_, g_, b_, e_ = chans
+            else:  # flat RGBE
+                flat = data[pos:pos + 4 * w]; pos += 4 * w
+                r_, g_, b_, e_ = flat[0::4], flat[1::4], flat[2::4], flat[3::4]
+            acc = [0.0, 0.0, 0.0]
+            for i in range(w):
+                e = e_[i]
+                if e:
+                    f_ = math.ldexp(1.0, e - 136)
+                    acc[0] += r_[i] * f_; acc[1] += g_[i] * f_; acc[2] += b_[i] * f_
+            rows.append(tuple(a / w for a in acc))
+        return rows
+    except Exception:
+        return None
+
+
+def estimate_floor_albedo(path):
+    """Albedo of the ground seen in an environment map: pi x (mean radiance within 45 deg of the
+    nadir) / (irradiance on an up-facing surface from the upper hemisphere). A shadow-catcher
+    floor with this colour renders shadowed samples at the same brightness as the map's floor."""
+    rows = read_env_rows(path)
+    if not rows:
+        return None
+    h = len(rows)
+    dth = math.pi / h
+    E, Lf, wf = [0.0] * 3, [0.0] * 3, 0.0
+    for i, L in enumerate(rows):
+        th = (i + 0.5) * dth
+        if th < math.pi / 2:
+            k = math.cos(th) * math.sin(th) * dth * 2 * math.pi
+            for c in range(3):
+                E[c] += L[c] * k
+        elif th > 3 * math.pi / 4:
+            k = math.sin(th)
+            wf += k
+            for c in range(3):
+                Lf[c] += L[c] * k
+    if wf <= 0 or min(E) <= 0:
+        return None
+    return tuple(min(0.95, max(0.01, math.pi * (Lf[c] / wf) / E[c])) for c in range(3))
+
+
 VIEWS = {  # direction from target to camera (Z up)
     "iso": (1.0, -1.0, 0.8),
     "iso-back": (-1.0, 1.0, 0.8),
@@ -529,6 +610,9 @@ def main(argv=None, preloaded=None):
     ap.add_argument("--env-rotate", type=float, default=0.0,
                     help="rotate the environment map about Z, degrees")
     ap.add_argument("--env-gain", type=float, default=1.0, help="environment map brightness")
+    ap.add_argument("--catcher-albedo", default=None, metavar="V|R,G,B",
+                    help="colour of the shadow-catcher floor (linear); default with --env-map: "
+                         "estimated from the map's floor, else 0.18")
     ap.add_argument("--denoise", action="store_true", help="add INTEL_OIDN to the pipeline")
     ap.add_argument("--transparent", action="store_true",
                     help="also write render_alpha.png (RGBA); use with --floor shadowcatcher|none")
@@ -645,7 +729,25 @@ def main(argv=None, preloaded=None):
         for k, v in MATERIALS[m]:
             s.append(f"scene.materials.mat_{m.replace('-', '_')}.{k} = {v}")
     if a.floor != "none":
-        kd = {"white": "0.65 0.65 0.65", "grey": "0.35 0.35 0.35", "shadowcatcher": "0.8 0.8 0.8"}[a.floor]
+        kd = {"white": "0.65 0.65 0.65", "grey": "0.35 0.35 0.35", "shadowcatcher": "0.18 0.18 0.18"}[a.floor]
+        if a.floor == "shadowcatcher":
+            # LuxCore's shadow catcher shows the background where a light sample is unshadowed
+            # and this matte material where it is shadowed; a colour brighter than the map's own
+            # ground turns contact shadows into a light halo. Match the map's ground albedo.
+            alb = None
+            if a.catcher_albedo:
+                v = [float(x) for x in a.catcher_albedo.replace(",", " ").split()]
+                alb = tuple(v * 3 if len(v) == 1 else v[:3])
+            elif a.env == "map":
+                alb = estimate_floor_albedo(a.env_map)
+                if alb is None:
+                    print(f"note: could not read {a.env_map} to estimate the floor albedo "
+                          "(.exr needs the OpenEXR Python module); using 0.18 grey, "
+                          "set --catcher-albedo to change it")
+                else:
+                    print(f"shadow-catcher albedo from the map's floor: {fmt(*alb)}")
+            if alb:
+                kd = fmt(*alb)
         s.append(f"scene.materials.mat_floor.type = matte")
         s.append(f"scene.materials.mat_floor.kd = {kd}")
         if a.floor == "shadowcatcher":

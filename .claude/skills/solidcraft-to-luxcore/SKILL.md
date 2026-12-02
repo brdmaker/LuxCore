@@ -120,7 +120,10 @@ Sources: script `.json`, design `.sc`, or `.step` (started with `--in`).
 Every other option goes to the scene writer: `--view iso|front|low|top|...`, `--zoom`,
 `--width/--height` (portrait for tall parts), `--spp`, `--time`, `--exposure 1`,
 `--env studio|sky`, `--env-map pano.exr --env-rotate 180`, `--floor`, `--transparent`,
-`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`.
+`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`. Real HDR environments to light with
+are stored in brdmaker/3dassets `environments/` (e.g. `skylit-garage/skylit_garage_4k.exr`);
+with `--env-map` the shadow-catcher floor takes the map's measured ground colour, so contact
+shadows come out right.
 
 **Time:** each solidcraft-cli run rebuilds the whole model, and the exporter needs two. The
 PSU enclosure in brdmaker/brdmot (280 bodies, an inserted KiCad STEP board, 760k triangles)
@@ -211,7 +214,9 @@ never catch a highlight; a 0.3-1 mm bevel is the biggest realism gain for machin
 parts. Keep it below the smallest real feature (tiny SMD parts, thin walls). It rounds every
 convex edge, including the one standing on the floor (a thin light seam there). Needs the
 **luxcore-cli-2026-11-13** build or newer: older builds crash on any mesh piece without a
-convex edge, which emitters and decals create.
+convex edge, which emitters and decals create. LuxCore bevels every non-flat triangle edge, so a
+coarse mesh of a curved face can show faint lines along its facets: export with
+`--quality finest` or use a smaller radius.
 
 ### Emitters: LEDs, displays, lamps
 ```json

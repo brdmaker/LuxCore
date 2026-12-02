@@ -113,7 +113,7 @@ metal2 override.
 | `--denoise` | off | Intel OIDN (+ albedo/normal AOVs); 128 spp + denoise looks clean |
 | `--transparent` | off | also `render_alpha.png` (RGBA); pair with `--floor shadowcatcher` (keeps a soft, partly transparent floor shading near the part) or `none` (clean cut-out) |
 | `--crease` | 30 | smooth-normal crease angle in degrees; 0 = flat facets |
-| `--bevel` | 0 | round every convex edge at render time, radius in mm (0.3-1 for machined/moulded parts); below the smallest real feature. Needs the luxcore-cli-2026-11-13 build or newer |
+| `--bevel` | 0 | round every convex edge at render time, radius in mm (0.3-1 for machined/moulded parts); below the smallest real feature. Needs the luxcore-cli-2026-11-13 build or newer. LuxCore bevels every non-flat triangle edge, so on a coarsely tessellated curved face (STL cylinders) it can draw faint lines along the facets: use a finer mesh (`--quality finest` in the exporter) or a smaller radius |
 | `--up` | `z` | `y` for Y-up exports (rotated to Z-up) |
 
 Materials: `aluminium`, `aluminium-brushed`, `steel`, `steel-polished`, `brass`, `copper`,
@@ -158,8 +158,18 @@ python3 $S part.stl:steel --env-map warehouse.jpg --env-rotate 180 --view low --
 - `--view low` shows the surroundings behind the part; `iso`/`top` mostly show the map's
   floor. Facing a bright door or window makes auto exposure darken the part: rotate the map
   or set `--exposure`.
-- The map is a distant sphere: its floor is not a real floor. The shadowcatcher floor adds
-  contact shadows only where the map has a clearly brighter direction.
+- The map is a distant sphere: its floor is not a real floor. The default floor with a map is
+  LuxCore's **shadow catcher**: per light sample it shows the background where the sample is
+  unshadowed and a matte surface where it is shadowed. That matte colour must match the
+  map's own ground, or contact shadows turn into a **bright halo** (a white catcher on dark
+  concrete). The script therefore estimates the ground albedo from the map: pi x mean
+  radiance within 45 deg of the nadir / irradiance from the upper hemisphere (`.hdr` always;
+  `.exr` when the `OpenEXR` Python module is installed, else 0.18 grey with a note). Override
+  with `--catcher-albedo 0.2` or `--catcher-albedo 0.18,0.17,0.14`.
+- Shadow-catcher floors are grainy (the per-sample switch): use >= 256 spp and `--denoise`.
+- Stored HDR environments: `environments/` in brdmaker/3dassets (e.g.
+  `environments/skylit-garage/skylit_garage_4k.exr`, Poly Haven, CC0), with previews and
+  the albedo/range measured.
 - Background sharpness depends on map resolution vs field of view: a 2.5k-wide map at
   `--fov 30` looks soft (about 7 map pixels per degree, stretched over ~40 image pixels per
   degree at 1200 px); use 8k+ maps, a wider `--fov`, or accept a "depth of field" look.
