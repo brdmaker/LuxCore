@@ -108,7 +108,7 @@ metal2 override.
 | `--env-map FILE` | off | equirectangular (360°x180°) environment image (`.exr`/`.hdr`, or `.jpg`/`.png`): lights the part, shows behind it and in reflections; copied into `--out` as `environment.<ext>`; replaces `--env` |
 | `--env-rotate` | 0 | turn the environment about Z (degrees); try 0/90/180/270 at low res and pick |
 | `--env-gain` | 1 | environment brightness |
-| `--floor` | `white` (`shadowcatcher` with `--env-map`) | `white`, `grey`, `shadowcatcher`, `none` |
+| `--floor` | `white` (`shadowcatcher` with `--env-map`) | `white`, `grey`, `ground` (real matte floor in the env map's ground colour), `shadowcatcher`, `none` |
 | `--exposure` | auto | `TONEMAP_LINEAR` scale instead of auto exposure; `1` suits both `studio` and `sky` (the sky is pre-scaled to match); use one value for a consistent series |
 | `--denoise` | off | Intel OIDN (+ albedo/normal AOVs); 128 spp + denoise looks clean |
 | `--transparent` | off | also `render_alpha.png` (RGBA); pair with `--floor shadowcatcher` (keeps a soft, partly transparent floor shading near the part) or `none` (clean cut-out) |
@@ -167,6 +167,13 @@ python3 $S part.stl:steel --env-map warehouse.jpg --env-rotate 180 --view low --
   `.exr` when the `OpenEXR` Python module is installed, else 0.18 grey with a note). Override
   with `--catcher-albedo 0.2` or `--catcher-albedo 0.18,0.17,0.14`.
 - Shadow-catcher floors are grainy (the per-sample switch): use >= 256 spp and `--denoise`.
+- **Small products: use `--floor ground`.** The map was photographed from ~1.5 m up, so its
+  floor never lines up with a 100 mm part seen from close by; with the shadow catcher such a
+  part looks like it floats (worst from `--view low`). `ground` is a real matte floor in the
+  map's measured ground colour: true contact shadows, the map still lights the part and shows
+  in its reflections, and the background above the floor's horizon is the map. Keep
+  `shadowcatcher` for large objects (furniture, machines) or high views where the map's own
+  floor should show. Checked 2026-12-02 with the Poly Haven skylit garage.
 - Stored HDR environments: `environments/` in brdmaker/3dassets (e.g.
   `environments/skylit-garage/skylit_garage_4k.exr`, Poly Haven, CC0), with previews and
   the albedo/range measured.

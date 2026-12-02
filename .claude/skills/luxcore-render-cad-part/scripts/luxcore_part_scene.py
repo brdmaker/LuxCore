@@ -601,8 +601,10 @@ def main(argv=None, preloaded=None):
     ap.add_argument("--time", type=int, default=600, help="batch.halttime seconds (0 = off)")
     ap.add_argument("--noise", type=float, default=0.0,
                     help="batch.haltnoisethreshold, e.g. 0.02 (0 = off)")
-    ap.add_argument("--floor", default=None, choices=["white", "grey", "shadowcatcher", "none"],
-                    help="default: white, or shadowcatcher with --env-map")
+    ap.add_argument("--floor", default=None, choices=["white", "grey", "ground", "shadowcatcher", "none"],
+                    help="default: white, or shadowcatcher with --env-map. ground = a real matte "
+                         "floor in the env map's ground colour (true contact shadows; best for "
+                         "small products with --env-map)")
     ap.add_argument("--env", default="studio", choices=["studio", "sky"],
                     help="studio = softboxes + dim fill, sky = sun and sky")
     ap.add_argument("--env-map", default=None, metavar="FILE",
@@ -611,8 +613,8 @@ def main(argv=None, preloaded=None):
                     help="rotate the environment map about Z, degrees")
     ap.add_argument("--env-gain", type=float, default=1.0, help="environment map brightness")
     ap.add_argument("--catcher-albedo", default=None, metavar="V|R,G,B",
-                    help="colour of the shadow-catcher floor (linear); default with --env-map: "
-                         "estimated from the map's floor, else 0.18")
+                    help="colour of the shadowcatcher/ground floor (linear); default with "
+                         "--env-map: estimated from the map's floor, else 0.18")
     ap.add_argument("--denoise", action="store_true", help="add INTEL_OIDN to the pipeline")
     ap.add_argument("--transparent", action="store_true",
                     help="also write render_alpha.png (RGBA); use with --floor shadowcatcher|none")
@@ -729,8 +731,9 @@ def main(argv=None, preloaded=None):
         for k, v in MATERIALS[m]:
             s.append(f"scene.materials.mat_{m.replace('-', '_')}.{k} = {v}")
     if a.floor != "none":
-        kd = {"white": "0.65 0.65 0.65", "grey": "0.35 0.35 0.35", "shadowcatcher": "0.18 0.18 0.18"}[a.floor]
-        if a.floor == "shadowcatcher":
+        kd = {"white": "0.65 0.65 0.65", "grey": "0.35 0.35 0.35", "ground": "0.18 0.18 0.18",
+              "shadowcatcher": "0.18 0.18 0.18"}[a.floor]
+        if a.floor in ("shadowcatcher", "ground"):
             # LuxCore's shadow catcher shows the background where a light sample is unshadowed
             # and this matte material where it is shadowed; a colour brighter than the map's own
             # ground turns contact shadows into a light halo. Match the map's ground albedo.
@@ -745,7 +748,7 @@ def main(argv=None, preloaded=None):
                           "(.exr needs the OpenEXR Python module); using 0.18 grey, "
                           "set --catcher-albedo to change it")
                 else:
-                    print(f"shadow-catcher albedo from the map's floor: {fmt(*alb)}")
+                    print(f"{a.floor} floor albedo from the map's ground: {fmt(*alb)}")
             if alb:
                 kd = fmt(*alb)
         s.append(f"scene.materials.mat_floor.type = matte")

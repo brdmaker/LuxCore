@@ -122,8 +122,9 @@ Every other option goes to the scene writer: `--view iso|front|low|top|...`, `--
 `--env studio|sky`, `--env-map pano.exr --env-rotate 180`, `--floor`, `--transparent`,
 `--denoise`, `--bevel MM`. See `luxcore-render-cad-part`. Real HDR environments to light with
 are stored in brdmaker/3dassets `environments/` (e.g. `skylit-garage/skylit_garage_4k.exr`);
-with `--env-map` the shadow-catcher floor takes the map's measured ground colour, so contact
-shadows come out right.
+with `--env-map` the floor takes the map's measured ground colour. For small products add
+`--floor ground` (a real floor: true contact shadows); the default shadow catcher suits large
+objects and high views (a small part seen from low down looks like it floats).
 
 **Time:** each solidcraft-cli run rebuilds the whole model, and the exporter needs two. The
 PSU enclosure in brdmaker/brdmot (280 bodies, an inserted KiCad STEP board, 760k triangles)
