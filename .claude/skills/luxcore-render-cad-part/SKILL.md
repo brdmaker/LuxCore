@@ -128,7 +128,7 @@ family with an optional colour after `/` (`#rrggbb`, `rrggbb` or `RALnnnn`):
 needed): `aluminium-blasted`, `steel-satin`, `steel-blackoxide`, `powder-black`,
 `plastic-textured-black`, `anodized-black-coated`, `soldermask-green`, `glass-frosted`
 (>= 512 spp or `--denoise`), `display-black`; see `solidcraft-to-luxcore` for what each looks
-like. Emitters (LEDs, screens) and decals are set per face in `render.json` by
+like. Emitters (LEDs, screens) and decals (design and placement: skill `luxcore-decals`) are set per face in `render.json` by
 `solidcraft_to_luxcore.py`; a full example is `examples/device/`. The script prints the bounding box and triangle
 counts; the `.scn` it writes is plain text, so edit it for anything else (colours, roughness,
 extra lights; see `luxcore-scene-format`).

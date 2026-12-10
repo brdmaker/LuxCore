@@ -1,0 +1,21 @@
+{
+ "size": [
+  80,
+  20
+ ],
+ "px_per_mm": 10,
+ "color": "#ebebeb",
+ "elements": [
+  {
+   "type": "text",
+   "text": "SAMPLE",
+   "at": [
+    40,
+    10
+   ],
+   "size": 12,
+   "font": "sans-bold",
+   "anchor": "center-middle"
+  }
+ ]
+}

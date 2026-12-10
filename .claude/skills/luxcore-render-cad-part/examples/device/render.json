@@ -1,15 +1,89 @@
 {
- "bevel": {"default": 0.8, "bodies": {"Screen": 0, "LED_G": 0.2, "LED_R": 0.2}},
- "materials": {"ABS": {"finish": "plastic-textured"}},
- "bodies": {"Knob": "aluminium-blasted"},
+ "materials": {
+  "ABS": {
+   "finish": "plastic-textured"
+  }
+ },
+ "bodies": {
+  "Knob": "aluminium-blasted"
+ },
+ "bevel": {
+  "default": 0.8,
+  "bodies": {
+   "Screen": 0,
+   "LED_G": 0.2,
+   "LED_R": 0.2
+  }
+ },
  "emitters": [
-  {"body": "Screen", "face": [-10, 0, 25.6], "image": "screen.png",
-   "frame": {"origin": [-50, -24, 25.6], "u": [80, 0, 0], "v": [0, 45, 0]}, "gain": 3, "group": 2},
-  {"body": "LED_G", "face": [42, -15, 26.5], "color": "#20ff40", "gain": 40, "group": 3},
-  {"body": "LED_R", "face": [42, -5, 26.5], "color": "#ff2010", "gain": 40, "group": 3}
+  {
+   "body": "Screen",
+   "image": "screen.png",
+   "center": [
+    -10,
+    -1.5,
+    25.6
+   ],
+   "up": "+y",
+   "size": [
+    80,
+    45
+   ],
+   "gain": 3,
+   "group": 2
+  },
+  {
+   "body": "LED_G",
+   "face": [
+    42,
+    -15,
+    26.5
+   ],
+   "color": "#20ff40",
+   "gain": 40,
+   "group": 3
+  },
+  {
+   "body": "LED_R",
+   "face": [
+    42,
+    -5,
+    26.5
+   ],
+   "color": "#ff2010",
+   "gain": 40,
+   "group": 3
+  }
  ],
  "decals": [
-  {"body": "Housing", "face": [0, -35, 12], "image": "decal.png",
-   "frame": {"origin": [-40, -35, 6], "u": [80, 0, 0], "v": [0, 0, 20]}}
+  {
+   "body": "Housing",
+   "image": "decal.png",
+   "center": [
+    0,
+    -35,
+    14.5
+   ],
+   "up": "+z",
+   "normal": "-y"
+  },
+  {
+   "body": "Knob",
+   "image": "knob_scale.png",
+   "center": [
+    49.95,
+    13.05,
+    30.5
+   ],
+   "up": "+z",
+   "wrap": "cylinder",
+   "axis": "+z",
+   "axis_point": [
+    45,
+    18,
+    25
+   ],
+   "ink": "plastic-black"
+  }
  ]
 }
