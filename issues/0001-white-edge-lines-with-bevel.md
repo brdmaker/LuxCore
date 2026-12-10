@@ -40,10 +40,9 @@ with `--denoise`, right without.
   but metal-coloured glint. Not checked: whether the white comes from the bevelled normals reflecting the white
   floor or softbox, or from a normal error on the bevel facets.
 
-## Not yet checked (open) (these are guesses, not findings)
+## Not yet checked (open; guesses, not findings)
 
 - whether other materials (plastic, paint) show it
 - whether `--floor none` or a darker environment removes the line (reflection of the white floor)
 - whether metallic material plus bevel is needed
 
-I can attach the render and a minimal scene if that helps.
