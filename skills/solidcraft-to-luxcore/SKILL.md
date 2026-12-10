@@ -40,13 +40,14 @@ LX=$HOME/luxcore-bin; mkdir -p $LX
 git -C $L show $BR:luxcore-cli-linux-x86_64.tar.xz | tar -xJ -C $LX
 export PATH=$LX/luxcore-cli-linux-x86_64/bin:$PATH
 T=$HOME/sc2lux; mkdir -p $T
-for f in luxcore_part_scene.py solidcraft_to_luxcore.py; do
-  git -C $L show $BR:skills/luxcore-render-cad-part/scripts/$f > $T/$f; done
-X=$T/solidcraft_to_luxcore.py
+git -C $L archive $BR skills | tar -x -C $T     # the current skills: SKILL.md files + scripts
+X=$T/skills/luxcore-render-cad-part/scripts/solidcraft_to_luxcore.py
+S=$T/skills/luxcore-render-cad-part/scripts/luxcore_part_scene.py
 ```
 Check: `$SOLIDCRAFT_CLI --version`, `luxcoreconsole -h`, `python3 $X -h`.
-In a LuxCore checkout that has `.claude/skills/luxcore-render-cad-part/scripts/`, you can use
-those two files instead of fetching them. Details: `luxcore-cli-start` (LuxCore) and
+The newest binary branch always carries the current skills (rule in brdmaker/LuxCore
+`.claude/CLAUDE.md`), so this one fetch is enough; read the other skills from
+`$T/skills/<name>/SKILL.md`. In a LuxCore checkout you can use `.claude/skills/` directly. Details: `luxcore-cli-start` (LuxCore) and
 `solidcraft-cli-start` (3dassets). Never commit either binary.
 
 ## 2. Describe the materials in SolidCraft
@@ -120,7 +121,11 @@ Sources: script `.json`, design `.sc`, or `.step` (started with `--in`).
 Every other option goes to the scene writer: `--view iso|front|low|top|...`, `--zoom`,
 `--width/--height` (portrait for tall parts), `--spp`, `--time`, `--exposure 1`,
 `--env studio|sky`, `--env-map pano.exr --env-rotate 180`, `--floor`, `--transparent`,
-`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`.
+`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`. Real HDR environments to light with
+are stored in brdmaker/3dassets `environments/` (e.g. `skylit-garage/skylit_garage_4k.exr`);
+with `--env-map` the floor takes the map's measured ground colour. For small products add
+`--floor ground` (a real floor: true contact shadows); the default shadow catcher suits large
+objects and high views (a small part seen from low down looks like it floats).
 
 **Time:** each solidcraft-cli run rebuilds the whole model, and the exporter needs two. The
 PSU enclosure in brdmaker/brdmot (280 bodies, an inserted KiCad STEP board, 760k triangles)
@@ -211,7 +216,9 @@ never catch a highlight; a 0.3-1 mm bevel is the biggest realism gain for machin
 parts. Keep it below the smallest real feature (tiny SMD parts, thin walls). It rounds every
 convex edge, including the one standing on the floor (a thin light seam there). Needs the
 **luxcore-cli-2026-11-13** build or newer: older builds crash on any mesh piece without a
-convex edge, which emitters and decals create.
+convex edge, which emitters and decals create. LuxCore bevels every non-flat triangle edge, so a
+coarse mesh of a curved face can show faint lines along its facets: export with
+`--quality finest` or use a smaller radius.
 
 ### Emitters: LEDs, displays, lamps
 ```json
