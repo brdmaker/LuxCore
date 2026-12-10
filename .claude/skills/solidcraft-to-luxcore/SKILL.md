@@ -40,13 +40,14 @@ LX=$HOME/luxcore-bin; mkdir -p $LX
 git -C $L show $BR:luxcore-cli-linux-x86_64.tar.xz | tar -xJ -C $LX
 export PATH=$LX/luxcore-cli-linux-x86_64/bin:$PATH
 T=$HOME/sc2lux; mkdir -p $T
-for f in luxcore_part_scene.py solidcraft_to_luxcore.py; do
-  git -C $L show $BR:skills/luxcore-render-cad-part/scripts/$f > $T/$f; done
-X=$T/solidcraft_to_luxcore.py
+git -C $L archive $BR skills | tar -x -C $T     # the current skills: SKILL.md files + scripts
+X=$T/skills/luxcore-render-cad-part/scripts/solidcraft_to_luxcore.py
+S=$T/skills/luxcore-render-cad-part/scripts/luxcore_part_scene.py
 ```
 Check: `$SOLIDCRAFT_CLI --version`, `luxcoreconsole -h`, `python3 $X -h`.
-In a LuxCore checkout that has `.claude/skills/luxcore-render-cad-part/scripts/`, you can use
-those two files instead of fetching them. Details: `luxcore-cli-start` (LuxCore) and
+The newest binary branch always carries the current skills (rule in brdmaker/LuxCore
+`.claude/CLAUDE.md`), so this one fetch is enough; read the other skills from
+`$T/skills/<name>/SKILL.md`. In a LuxCore checkout you can use `.claude/skills/` directly. Details: `luxcore-cli-start` (LuxCore) and
 `solidcraft-cli-start` (3dassets). Never commit either binary.
 
 ## 2. Describe the materials in SolidCraft

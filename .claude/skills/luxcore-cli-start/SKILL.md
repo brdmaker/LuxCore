@@ -13,7 +13,11 @@ until a halt condition is met, writes the film outputs (PNG/EXR...) and exits. I
 
 Prebuilt Linux x86_64 builds live on orphan branches named `luxcore-cli-<YYYY-MM-DD>` of
 `brdmaker/LuxCore` (one per build date; take the newest). Each branch holds
-`luxcore-cli-linux-x86_64.tar.xz`, `SHA256SUMS`, `README.md` and a snapshot of these skills.
+`luxcore-cli-linux-x86_64.tar.xz`, `SHA256SUMS`, `README.md` and `skills/`: these skills and
+their scripts. The **newest** branch's `skills/` is kept current (every skill change is
+republished there, rule in `.claude/CLAUDE.md`), so fetching that branch is all a session needs:
+`git -C $REPO archive $BR skills | tar -x -C $HOME/luxcore-bin` and read
+`$HOME/luxcore-bin/skills/<name>/SKILL.md`.
 
 ```bash
 REPO=/home/user/LuxCore                       # any clone of brdmaker/LuxCore
@@ -122,7 +126,14 @@ ldd $P/bin/luxcoreconsole | grep "not found"     # must print nothing
 (cd /tmp/pkg && tar -cJf luxcore-cli-linux-x86_64.tar.xz luxcore-cli-linux-x86_64 && sha256sum luxcore-cli-linux-x86_64.tar.xz > SHA256SUMS)
 ```
 Then commit tarball + `SHA256SUMS` + `README.md` to a new orphan branch
-`luxcore-cli-$(date +%F)` (`git switch --orphan ...` in a separate worktree) and push it.
+`luxcore-cli-$(date +%F)` (`git switch --orphan ...` in a separate worktree), with a full copy
+of `.claude/skills/` as `skills/`, and push it.
+
+### After changing a skill
+Commit and push `.claude/skills/`, then run `scripts/publish_skills_snapshot.sh` (in this
+skill's folder): it copies `.claude/skills/` into `skills/` on the newest `luxcore-cli-*`
+branch and pushes (no-op when already current). Never edit `skills/` on a binary branch by
+hand.
 Keep each file under GitHub's 100 MB limit (the xz tarball is ~70 MB).
 
 ## Next
