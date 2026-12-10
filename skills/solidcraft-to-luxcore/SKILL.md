@@ -1,6 +1,6 @@
 ---
 name: solidcraft-to-luxcore
-description: Use when rendering a SolidCraft part or assembly (script .json, design .sc or STEP, including inserted STEP assemblies) photorealistically in LuxCore with the materials and looks assigned in SolidCraft - setting up solidcraft-cli, luxcoreconsole and solidcraft_to_luxcore.py, describing materials in SolidCraft (physical grade + PBR look, per body or face), adding looks with --looks, render.json for finishes (plastics: gloss, satin, matte, moulded texture, 3D-printed layer lines, translucent, clear; paints: gloss/clear-coat, satin, matte, metallic, powder coat, structure; RAL colours; blasted metals...), edge bevels, emitters (LEDs, displays with an image), decals (logos, labels), reading materials.json, checking mass, and fixing grey or wrong-looking bodies.
+description: Use when rendering a SolidCraft part or assembly (script .json, design .sc or STEP, including inserted STEP assemblies) photorealistically in LuxCore with the materials and looks assigned in SolidCraft - setting up solidcraft-cli, luxcoreconsole and solidcraft_to_luxcore.py, describing materials in SolidCraft (physical grade + PBR look, per body or face), adding looks with --looks, render.json for finishes (plastics: gloss, satin, matte, moulded texture, 3D-printed layer lines, translucent, clear; paints: gloss/clear-coat, satin, matte, metallic, powder coat, structure; RAL colours; blasted metals...), edge bevels, emitters (LEDs, displays with an image), decals (logos, labels: see luxcore-decals), reading materials.json, checking mass, and fixing grey or wrong-looking bodies.
 ---
 
 # SolidCraft → LuxCore with the model's own materials
@@ -224,33 +224,30 @@ coarse mesh of a curved face can show faint lines along its facets: export with
 ```json
 {"emitters": [
   {"body": "LED_G", "face": [42, -15, 26.5], "color": "#20ff40", "gain": 40, "group": 3},
-  {"body": "Screen", "face": [-10, 0, 25.6], "image": "screen.png",
-   "frame": {"origin": [-50, -24, 25.6], "u": [80, 0, 0], "v": [0, 45, 0]},
-   "gain": 3, "group": 2, "base": "display-black"}]}
+  {"body": "Screen", "image": "screen.png", "center": [-10, -1.5, 25.6], "up": "+y",
+   "size": [80, 45], "gain": 3, "group": 2, "base": "display-black"}]}
 ```
-- `face`: a point on the face (world mm, as SolidCraft picks faces); without it the whole
-  body emits. A colour emitter with `face` lights that face on every placement.
+- `face` (a point on the face) or `center`: which face glows; without either the whole body
+  emits. A colour emitter on a face lights that face on every placement.
 - `color`: sRGB `#hex` or linear `[r, g, b]`. `gain`: brightness (LED ~20-60, screen ~1-5
   with `--exposure 1`). `group`: light group id, to rebalance later with radiance scales.
-- `image`: what a display shows. `frame` places it: `origin` = the image's lower-left corner,
-  `u` = its full width, `v` = its full height, in mm. Images apply to the placement nearest
-  the point only. Outside the frame the face is black.
-- `base`: the surface under the light (finish or properties); default black matte for LEDs,
-  `display-black` for images.
+- `image`: what a display shows, placed like a decal (`center`, `up`, `size`, `normal`; see
+  below and the `luxcore-decals` skill). Outside the image the face is black.
+- `base`: the surface under the light; default black matte for LEDs, `display-black` for images.
 - SolidCraft does not save emission in a design, so emitters always come from `render.json`.
 
 ### Decals: logos, labels, markings
+**Read the `luxcore-decals` skill**: artwork in mm with `make_decal.py`, alignment to features
+with `decal_place.py --point`, placement checks and `--decal-preview` close-ups.
 ```json
-{"decals": [{"body": "Housing", "face": [0, -35, 12], "image": "logo.png",
-             "frame": {"origin": [-40, -35, 6], "u": [80, 0, 0], "v": [0, 0, 20]},
-             "offset": 0.02, "ink": "plastic-white"}]}
+{"decals": [{"body": "Housing", "image": "logo.png", "center": [0, -35, 14.5],
+             "up": "+z", "normal": "-y", "ink": "plastic-white"}]}
 ```
-A copy of the face's triangles, lifted `offset` mm (default 0.02) along the normal, with a
-material that shows the ink where the image is opaque and nothing elsewhere. **Use a PNG with
-transparency** (an image without alpha covers the whole frame). The ink colour comes from the
-image; `ink` (finish or properties) sets its gloss. The frame works like an emitter's; the
-decal follows curved faces because it is the face itself. Keep the image's aspect ratio equal
-to |u|:|v|.
+`center` = image centre on the face, `up` = up for the reader as mounted, `normal` = outward
+normal hint, size from the PNG (or `size`/`width`), `wrap: "cylinder"` for round parts. The
+image always reads correctly from outside; the exporter prints the frame it derived and warns
+about overhang, stretching, low resolution and missing transparency. The old explicit
+`frame: {origin, u, v}` still works and is checked for mirroring.
 
 ## How looks are converted
 

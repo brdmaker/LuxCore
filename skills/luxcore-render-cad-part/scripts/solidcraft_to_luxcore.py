@@ -61,6 +61,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import luxcore_part_scene as lps  # noqa: E402
+import decal_place as dp  # noqa: E402
 
 FT_NS = "https://github.com/bherbruck/solidcraft/formats/3mf-face-tags/2026/10"
 CORE_NS = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
@@ -216,6 +217,16 @@ def closest_point_on_triangle(p, a, b, c):
     return add_s(add_s(a, ab, vb * den), ac, vc * den)
 
 
+def face_distances(tagged, point):
+    """{B-rep face index: distance from point to its nearest triangle}."""
+    out = {}
+    for tri, face in tagged:
+        d = math.dist(closest_point_on_triangle(point, *tri), point)
+        if d < out.get(face, math.inf):
+            out[face] = d
+    return out
+
+
 def closest_face(tagged, point):
     """(B-rep face index, distance) of the exported triangle nearest to a world point."""
     best = (None, math.inf)
@@ -225,17 +236,6 @@ def closest_face(tagged, point):
         if d < best[1]:
             best = (face, d)
     return best
-
-
-def frame_uv(p, frame):
-    """Texture coordinates of world point p in an image frame {origin, u, v} (mm): origin is the
-    image's lower-left corner, u spans its width, v its height. LuxCore reads image row 0 at t=0
-    (top), so t = 1 - v."""
-    o, u, v = frame["origin"], frame["u"], frame["v"]
-    d = [p[i] - o[i] for i in range(3)]
-    uu = sum(x * x for x in u) or 1.0
-    vv = sum(x * x for x in v) or 1.0
-    return (sum(d[i] * u[i] for i in range(3)) / uu, 1.0 - sum(d[i] * v[i] for i in range(3)) / vv)
 
 
 def color_value(c):
@@ -273,6 +273,55 @@ def query_looks(names, design, cwd, tmp):
     return {}, rejected
 
 
+def write_previews(out, placements):
+    """A close-up of each placed image: same scene, camera straight on, small and fast."""
+    with open(os.path.join(out, "scene.scn"), encoding="utf-8") as f:
+        scene = [l for l in f.read().splitlines() if not l.startswith("scene.camera.")]
+    with open(os.path.join(out, "render.cfg"), encoding="utf-8") as f:
+        cfg = f.read().splitlines()
+    exe = shutil.which("luxcoreconsole")
+    for kind, idx, spec, m, info in placements:
+        w, h = info["size_mm"]
+        center, n = info["center"], info["normal"]
+        if m.kind == "planar":
+            up = dp.unit(m.v)
+        else:
+            up = dp.unit(dp.sub(dp.vec(spec["up"]) if "up" in spec else m.a, dp.mul(n, dp.dot(dp.vec(spec["up"]) if "up" in spec else m.a, n))))
+        cam, _ = dp.preview_camera(center, n, up, w, h)
+        name = f"{kind}_{idx}_preview"
+        with open(os.path.join(out, name + ".scn"), "w", encoding="utf-8") as f:
+            f.write("\n".join(cam + scene) + "\n")
+        pw = 640
+        ph = max(64, int(round(pw * h / w))) if w >= h else 640
+        if w < h:
+            pw = max(64, int(round(ph * w / h)))
+        c = []
+        for l in cfg:
+            k = l.split("=")[0].strip()
+            if k == "scene.file":
+                l = f"scene.file = {name}.scn"
+            elif k == "film.width":
+                l = f"film.width = {pw}"
+            elif k == "film.height":
+                l = f"film.height = {ph}"
+            elif k == "batch.haltspp":
+                l = "batch.haltspp = 24"
+            elif k == "film.outputs.0.filename":
+                l = f"film.outputs.0.filename = {name}.png"
+            elif k.startswith("film.outputs.") and not k.startswith("film.outputs.0."):
+                continue
+            c.append(l)
+        with open(os.path.join(out, name + ".cfg"), "w", encoding="utf-8") as f:
+            f.write("\n".join(c) + "\n")
+        if exe:
+            p = subprocess.run([exe, "-d", out, name + ".cfg"], capture_output=True, text=True)
+            ok = p.returncode == 0 and os.path.isfile(os.path.join(out, name + ".png"))
+            print(f"preview: {os.path.join(out, name + '.png')}" if ok else
+                  f"preview {name} failed: {p.stderr.strip().splitlines()[-1:]}")
+        else:
+            print(f"preview scene written: luxcoreconsole -d {out} {name}.cfg  -> {name}.png")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
                                  add_help=True)
@@ -285,6 +334,9 @@ def main(argv=None):
     ap.add_argument("--quality", default="fine", choices=["standard", "fine", "finest"],
                     help="tessellation quality of the export (default fine)")
     ap.add_argument("--cwd", help="folder to run the script in (default: the script's folder)")
+    ap.add_argument("--decal-preview", action="store_true",
+                    help="also render a quick close-up of every decal and image emitter, looking "
+                         "straight at it (decal_<n>_preview.png / emitter_<n>_preview.png)")
     a, scene_args = ap.parse_known_args(argv)
 
     src = os.path.abspath(a.source)
@@ -371,33 +423,80 @@ def main(argv=None):
         if not isinstance(bevel_cfg, dict):
             bevel_cfg = {"default": bevel_cfg}
 
-        # Emitters and decals that name a face by a point: resolve to (body index, face index).
+        # Emitters and decals name a face by a point on it ("face", else "center", else the
+        # frame's centre), optionally with a "normal" hint: resolve to (body index, face index).
+        def face_point(item):
+            if "face" in item:
+                return dp.vec(item["face"])
+            if "center" in item:
+                return dp.vec(item["center"])
+            f = item["frame"]
+            return dp.add(dp.vec(f["origin"]), dp.mul(dp.add(dp.vec(f["u"]), dp.vec(f["v"])), 0.5))
+
         def resolve_face(item, what):
+            pt = face_point(item)
+            hint = dp.unit(dp.vec(item["normal"])) if "normal" in item else None
             cands = [(bi, b["name"]) for bi, b in enumerate(bodies)
                      if matches(item["body"], b["name"]) and meshes.get(b["name"])]
             if not cands:
-                sys.exit(f"{what}: no body `{item['body']}`")
-            best = (None, None, math.inf)
+                sys.exit(f"{what}: no body `{item['body']}` (names: see materials.json or inspect.measure)")
+            best = None
             for bi, name in cands:
-                face, dist = closest_face(meshes[name], item["face"])
-                if dist < best[2]:
-                    best = (bi, face, dist)
-            bi, face, dist = best
+                dists = face_distances(meshes[name], pt)
+                dmin = min(dists.values())
+                tol = max(0.05, 0.002 * body_scale(meshes[name]))
+                for face, d in dists.items():
+                    if d > dmin + tol:
+                        continue
+                    ftris = [t for t, f in meshes[name] if f == face]
+                    n = dp.face_normal_at(ftris, pt)
+                    # with a hint, the normal decides among faces about as close; else distance
+                    # (rounded, so nearly equal normals tie and the nearer face/placement wins)
+                    score = (round(-dp.dot(n, hint), 2), d) if hint else (d, 0.0)
+                    if best is None or score < best[0]:
+                        best = (score, bi, face, d, n)
+            _, bi, face, dist, n = best
             if dist > 0.01 * max(1.0, body_scale(meshes[bodies[bi]["name"]])):
-                print(f"warning: {what}: point {item['face']} is {dist:.3g} from body "
+                print(f"warning: {what}: point {[round(x, 3) for x in pt]} is {dist:.3g} mm from body "
                       f"`{bodies[bi]['name']}`; using its nearest face {face}", file=sys.stderr)
+            if hint and dp.dot(n, hint) < 0.9:
+                print(f"warning: {what}: no face near the point has normal {item['normal']}; picked face "
+                      f"{face} with normal {[round(x, 3) for x in n]}", file=sys.stderr)
             return bi, face, dist
+
+        placements = []  # (kind, index, spec, mapping, info) for the report and the previews
+
+        def place_image(item, bi, face, what):
+            name = bodies[bi]["name"]
+            ftris = [t for t, f in meshes[name] if f == face]
+            img = item["image"] if os.path.isabs(item["image"]) else os.path.join(base_dir, item["image"])
+            try:
+                # a decal needs transparency around its marks; a screen image is opaque by design
+                m, info, warns = dp.build_mapping(item, ftris, img, what,
+                                                  expect_alpha=what.startswith("decal"))
+            except ValueError as e:
+                sys.exit(str(e))
+            for w_ in warns:
+                print("warning: " + w_, file=sys.stderr)
+            info.update({"body": name, "face": face})
+            print(f"{what}: body `{name}` face {face}, normal {info['normal']}, "
+                  f"{info['size_mm'][0]:g} x {info['size_mm'][1]:g} mm, "
+                  + (f"frame origin {info['origin']} u {info['u']} v {info['v']}" if m.kind == "planar"
+                     else f"wrapped on r = {info['radius']} mm"))
+            return m, info
 
         emitters = []
         for ei, em in enumerate(overrides.get("emitters", [])):
             e = {"spec": em, "index": ei, "face": None, "only_body": None}
-            if "face" in em:
+            if "image" in em and not any(k in em for k in ("center", "frame")):
+                sys.exit(f"emitter {ei}: an image needs `center` (+ `up`, size) or a `frame`")
+            if any(k in em for k in ("face", "center", "frame")):
                 bi, face, _ = resolve_face(em, f"emitter {ei}")
                 e["face"] = face
                 if "image" in em:  # an image is placed in world coordinates: that instance only
                     e["only_body"] = bi
-            if "image" in em and ("frame" not in em or "face" not in em):
-                sys.exit(f"emitter {ei}: an image needs `face` (a point on it) and `frame`")
+                    e["map"], e["info"] = place_image(em, bi, face, f"emitter {ei}")
+                    placements.append(("emitter", ei, em, e["map"], e["info"]))
             props = list((lps.MATERIALS[material_for(em["base"])] if "base" in em else
                           lps.MATERIALS["display-black"] if "image" in em else
                           [("type", "matte"), ("kd", "0 0 0")]))
@@ -413,10 +512,14 @@ def main(argv=None):
 
         decals = []
         for di, dc in enumerate(overrides.get("decals", [])):
-            for k in ("body", "face", "image", "frame"):
+            for k in ("body", "image"):
                 if k not in dc:
-                    sys.exit(f"decal {di}: `{k}` is required (body, face point, image, frame)")
+                    sys.exit(f"decal {di}: `{k}` is required (body, image, and center + up or a frame)")
+            if not any(k in dc for k in ("center", "frame")):
+                sys.exit(f"decal {di}: give `center` (+ `up`, optional size) or an explicit `frame`")
             bi, face, _ = resolve_face(dc, f"decal {di}")
+            dmap, dinfo = place_image(dc, bi, face, f"decal {di}")
+            placements.append(("decal", di, dc, dmap, dinfo))
             ink = list(lps.MATERIALS[material_for(dc["ink"])]) if "ink" in dc else \
                 [("type", "glossy2"), ("ks", "0.04 0.04 0.04"), ("uroughness", "0.3"), ("vroughness", "0.3")]
             ink = [(k, v) for k, v in ink if k != "kd"] + [("kd", image_texture(f"tx_decal{di}", dc["image"]))]
@@ -427,7 +530,8 @@ def main(argv=None):
                    ("material2", f"mat_hm_decal{di}_ink"), ("amount", alpha)]
             mname = f"sc_decal{di}"
             lps.MATERIALS[mname] = mix
-            decals.append({"spec": dc, "index": di, "body": bi, "face": face, "material": mname})
+            decals.append({"spec": dc, "index": di, "body": bi, "face": face, "material": mname,
+                           "map": dmap, "info": dinfo})
 
         for bi, (b, lk) in enumerate(zip(bodies, looks)):
             name = b["name"]
@@ -454,8 +558,8 @@ def main(argv=None):
                 g = groups.setdefault(key, (look, em, [], [], []))
                 g[2].append(tri)
                 g[3].append(nrm)
-                if em and "frame" in em["spec"]:
-                    g[4].append([frame_uv(v, em["spec"]["frame"]) for v in tri])
+                if em and "map" in em:
+                    g[4].append([em["map"].uv(v) for v in tri])
             bevel = bevel_cfg.get("bodies", {}).get(name, bevel_cfg.get("bodies", {}).get(
                 definition_name(name), bevel_cfg.get("default")))
             for gi, (look, em, tris, nrms, uvs) in enumerate(groups.values()):
@@ -490,7 +594,7 @@ def main(argv=None):
                     lifted = tuple(tuple(v[i] + n[i] * off for i in range(3)) for v, n in zip(tri, nrm))
                     tris.append(lifted)
                     nrms.append(nrm)
-                    uvs.append([frame_uv(v, dc["spec"]["frame"]) for v in tri])
+                    uvs.append([dc["map"].uv(v) for v in tri])
                 key = f"decal{dc['index']}"
                 preloaded[key] = (tris, nrms, uvs)
                 lps.PART_OPTIONS[key] = {"bevel": 0.0}
@@ -499,8 +603,11 @@ def main(argv=None):
                                  "part_key": key, "luxcore_material_id": f"mat_{dc['material']}",
                                  "physical_material": None, "density_g_cm3": None, "volume_mm3": None,
                                  "mass_g": None, "look": {"name": f"decal {dc['spec']['image']}"},
+                                 "placement": dc["info"],
                                  "luxcore_material": dict(lps.MATERIALS[dc["material"]]), "from": "decal"})
         lps.main(specs + ["--out", a.out] + scene_args, preloaded=preloaded)
+        if a.decal_preview and placements:
+            write_previews(a.out, placements)
         with open(os.path.join(a.out, "materials.json"), "w", encoding="utf-8") as f:
             json.dump({"source": os.path.basename(src), "parts": manifest}, f, indent=1)
         for m in manifest:

@@ -1,0 +1,331 @@
+{
+ "size": [
+  39,
+  74
+ ],
+ "px_per_mm": 24,
+ "background": "#141416",
+ "elements": [
+  {
+   "type": "rect",
+   "at": [
+    1.2,
+    1.2
+   ],
+   "size": [
+    36.6,
+    71.6
+   ],
+   "width": 0.3,
+   "radius": 1.5,
+   "erase": true
+  },
+  {
+   "type": "polygon",
+   "points": [
+    [
+     7,
+     3.5
+    ],
+    [
+     4,
+     10
+    ],
+    [
+     6.4,
+     10
+    ],
+    [
+     5,
+     15.5
+    ],
+    [
+     9.6,
+     8.2
+    ],
+    [
+     7.1,
+     8.2
+    ],
+    [
+     8.8,
+     3.5
+    ]
+   ],
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "STMBL PSU",
+   "at": [
+    12,
+    5
+   ],
+   "size": 2.7,
+   "font": "sans-bold",
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "400 V DC",
+   "at": [
+    12,
+    10.5
+   ],
+   "size": 2.2,
+   "font": "sans",
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "HOT SIDE - WAIT 5 MIN",
+   "at": [
+    19.5,
+    18
+   ],
+   "size": 1.9,
+   "font": "sans-bold",
+   "anchor": "center-top",
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     3,
+     23
+    ],
+    [
+     36,
+     23
+    ]
+   ],
+   "width": 0.25,
+   "dash": [
+    1,
+    0.7
+   ],
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     3,
+     27
+    ],
+    [
+     12,
+     27
+    ],
+    [
+     13.5,
+     24.5
+    ],
+    [
+     15.5,
+     29.5
+    ],
+    [
+     17,
+     26
+    ],
+    [
+     18,
+     27
+    ],
+    [
+     36,
+     27
+    ]
+   ],
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "circle",
+   "center": [
+    10.35,
+    32.0
+   ],
+   "r": 2.4,
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     13.2,
+     32.0
+    ],
+    [
+     16.5,
+     32.0
+    ]
+   ],
+   "width": 0.25,
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "RUNNING",
+   "at": [
+    17.5,
+    32.0
+   ],
+   "size": 2.2,
+   "font": "sans-bold",
+   "anchor": "left-middle",
+   "erase": true
+  },
+  {
+   "type": "circle",
+   "center": [
+    10.35,
+    41.0
+   ],
+   "r": 2.4,
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     13.2,
+     41.0
+    ],
+    [
+     16.5,
+     41.0
+    ]
+   ],
+   "width": 0.25,
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "FAULT",
+   "at": [
+    17.5,
+    41.0
+   ],
+   "size": 2.2,
+   "font": "sans-bold",
+   "anchor": "left-middle",
+   "erase": true
+  },
+  {
+   "type": "circle",
+   "center": [
+    10.35,
+    50.0
+   ],
+   "r": 2.4,
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     13.2,
+     50.0
+    ],
+    [
+     16.5,
+     50.0
+    ]
+   ],
+   "width": 0.25,
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "OVER TEMP",
+   "at": [
+    17.5,
+    50.0
+   ],
+   "size": 2.2,
+   "font": "sans-bold",
+   "anchor": "left-middle",
+   "erase": true
+  },
+  {
+   "type": "circle",
+   "center": [
+    10.35,
+    59.0
+   ],
+   "r": 2.4,
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     13.2,
+     59.0
+    ],
+    [
+     16.5,
+     59.0
+    ]
+   ],
+   "width": 0.25,
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "BRAKE ON",
+   "at": [
+    17.5,
+    59.0
+   ],
+   "size": 2.2,
+   "font": "sans-bold",
+   "anchor": "left-middle",
+   "erase": true
+  },
+  {
+   "type": "circle",
+   "center": [
+    10.35,
+    68.0
+   ],
+   "r": 2.4,
+   "width": 0.3,
+   "erase": true
+  },
+  {
+   "type": "line",
+   "points": [
+    [
+     13.2,
+     68.0
+    ],
+    [
+     16.5,
+     68.0
+    ]
+   ],
+   "width": 0.25,
+   "erase": true
+  },
+  {
+   "type": "text",
+   "text": "BUS LIVE",
+   "at": [
+    17.5,
+    68.0
+   ],
+   "size": 2.2,
+   "font": "sans-bold",
+   "anchor": "left-middle",
+   "erase": true
+  }
+ ]
+}
