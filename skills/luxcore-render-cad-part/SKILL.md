@@ -218,6 +218,7 @@ python3 $S part.stl:steel --env-map warehouse.jpg --env-rotate 180 --view low --
 |---|---|
 | Everything mid-grey, low contrast | auto exposure averaging a big white floor (`--env studio`): `--exposure 1` (try 0.7-1.5) |
 | Metal looks flat grey | metals only show what they reflect: the garage gives real reflections; `--env studio` gives clean softbox highlights; raise roughness for a satin look; `--env sky` for outdoor reflections |
+| Thin white line along bevelled metal edges | not a bug: the bevel's round mirrors a bright light (studio softboxes, key light) in polished, near-colourless metal; it clips white. Use a rougher finish (`aluminium-blasted`), a smaller bevel for that body (`render.json` `bevel.bodies`), or dimmer reflected lights. Analysis: fork `issues` branch, 0001 |
 | Shadows too faint / too dark | `--key-ratio` up (3) or down (1); `--key off` for the garage's own light only |
 | Bright ellipse on the floor | the key's cone: widen `--key-angle` (50) or lower `--key-ratio` |
 | Faceted cylinders | STL too coarse or `--crease 0`; export finer tessellation; keep crease 30 |
