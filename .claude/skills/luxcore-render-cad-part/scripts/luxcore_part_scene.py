@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Turn one or more STL/PLY parts into a ready-to-render LuxCore studio scene.
+"""Turn one or more STL/PLY parts into a ready-to-render LuxCore scene (default lighting: the
+bundled skylit garage HDR, a ground floor and a soft key light; --env studio|sky for others).
 
 Writes into OUT_DIR: part_<n>.ply (binary PLY, flat-shaded), scene.scn, render.cfg.
 Render with:  luxcoreconsole -d OUT_DIR render.cfg      (writes OUT_DIR/render.png)
@@ -370,10 +371,25 @@ def read_env_rows(path):
         return None
 
 
+_env_stats = {}
+
+
+def env_stats(path):
+    """{"albedo": ground albedo, "E": irradiance on an up-facing surface (RGB)} of a map, or None."""
+    if path not in _env_stats:
+        _env_stats[path] = _compute_env_stats(path)
+    return _env_stats[path]
+
+
 def estimate_floor_albedo(path):
     """Albedo of the ground seen in an environment map: pi x (mean radiance within 45 deg of the
     nadir) / (irradiance on an up-facing surface from the upper hemisphere). A shadow-catcher
     floor with this colour renders shadowed samples at the same brightness as the map's floor."""
+    st = env_stats(path)
+    return st["albedo"] if st else None
+
+
+def _compute_env_stats(path):
     rows = read_env_rows(path)
     if not rows:
         return None
@@ -393,7 +409,14 @@ def estimate_floor_albedo(path):
                 Lf[c] += L[c] * k
     if wf <= 0 or min(E) <= 0:
         return None
-    return tuple(min(0.95, max(0.01, math.pi * (Lf[c] / wf) / E[c])) for c in range(3))
+    return {"albedo": tuple(min(0.95, max(0.01, math.pi * (Lf[c] / wf) / E[c])) for c in range(3)),
+            "E": tuple(E)}
+
+
+BUNDLED_ENVS = {  # --env NAME -> (file next to the skill, default rotation in degrees)
+    "garage": (os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "environments",
+                            "skylit_garage_2k.hdr"), 90.0),
+}
 
 
 VIEWS = {  # direction from target to camera (Z up)
@@ -602,15 +625,27 @@ def main(argv=None, preloaded=None):
     ap.add_argument("--noise", type=float, default=0.0,
                     help="batch.haltnoisethreshold, e.g. 0.02 (0 = off)")
     ap.add_argument("--floor", default=None, choices=["white", "grey", "ground", "shadowcatcher", "none"],
-                    help="default: white, or shadowcatcher with --env-map. ground = a real matte "
-                         "floor in the env map's ground colour (true contact shadows; best for "
-                         "small products with --env-map)")
-    ap.add_argument("--env", default="studio", choices=["studio", "sky"],
-                    help="studio = softboxes + dim fill, sky = sun and sky")
+                    help="default: ground with an HDR environment (garage, --env-map), white "
+                         "otherwise. ground = a real matte floor in the map's ground colour (true "
+                         "contact shadows); shadowcatcher = the map's own floor shows through")
+    ap.add_argument("--env", default="garage", choices=["garage", "studio", "sky"],
+                    help="garage (default) = bundled Poly Haven skylit garage HDR (CC0) + soft key "
+                         "light; studio = softboxes + dim fill (no HDR); sky = sun and sky")
     ap.add_argument("--env-map", default=None, metavar="FILE",
                     help="equirectangular environment image (.exr/.hdr/.jpg/.png); replaces --env")
-    ap.add_argument("--env-rotate", type=float, default=0.0,
-                    help="rotate the environment map about Z, degrees")
+    ap.add_argument("--env-rotate", type=float, default=None,
+                    help="rotate the environment map about Z, degrees (garage default 90, else 0)")
+    ap.add_argument("--key", default=None, choices=["soft", "off"],
+                    help="soft key light: a camera-invisible disc spotlight from upper left of the "
+                         "camera, for soft but visible shadows. Default soft with an HDR "
+                         "environment, off with studio/sky")
+    ap.add_argument("--key-ratio", type=float, default=2.0,
+                    help="key light irradiance on the part / the environment's (default 2; "
+                         "higher = darker, crisper shadows; 0.5 = a hint)")
+    ap.add_argument("--key-size", type=float, default=0.5,
+                    help="key disc radius / part radius (default 0.5; larger = softer shadow edges)")
+    ap.add_argument("--key-angle", type=float, default=35.0,
+                    help="half-angle of the key's light cone, degrees (default 35)")
     ap.add_argument("--env-gain", type=float, default=1.0, help="environment map brightness")
     ap.add_argument("--catcher-albedo", default=None, metavar="V|R,G,B",
                     help="colour of the shadowcatcher/ground floor (linear); default with "
@@ -620,10 +655,20 @@ def main(argv=None, preloaded=None):
                     help="also write render_alpha.png (RGBA); use with --floor shadowcatcher|none")
     ap.add_argument("--output", default="render.png", help="image name, relative to --out")
     a = ap.parse_args(argv)
+    if not a.env_map and a.env in BUNDLED_ENVS:
+        a.env_map, rot = BUNDLED_ENVS[a.env]
+        if not os.path.isfile(a.env_map):
+            sys.exit(f"bundled environment missing: {a.env_map} (use --env studio or --env-map FILE)")
+        if a.env_rotate is None:
+            a.env_rotate = rot
     if a.env_map:
         a.env = "map"
+    if a.env_rotate is None:
+        a.env_rotate = 0.0
     if a.floor is None:
-        a.floor = "shadowcatcher" if a.env == "map" else "white"
+        a.floor = "ground" if a.env == "map" else "white"
+    if a.key is None:
+        a.key = "soft" if a.env == "map" else "off"
 
     os.makedirs(a.out, exist_ok=True)
     parts = []
@@ -829,6 +874,53 @@ def main(argv=None, preloaded=None):
               # column-major rotation about Z
               f"scene.lights.env.transformation = {fmt(cr, sr, 0, 0, -sr, cr, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)}",
               "scene.lights.env.id = 1"]
+    if a.key == "soft":
+        # A soft spotlight: an emissive disc (camera-invisible, light group 0) from the camera's
+        # upper left, its light kept in a cone. A real LuxCore spot is a point: hard shadows.
+        # Its radiance is set so its irradiance on the part is key-ratio x the environment's
+        # (E_key ~ L pi a^2 / d^2 for a small disc); the disc radius sets the shadow softness.
+        st = env_stats(a.env_map) if a.env == "map" else None
+        if st:
+            e_env = sum(st["E"]) / 3 * a.env_gain
+        else:
+            e_env = 1.0
+            if a.env == "map":
+                print("note: could not read the map's brightness (.exr needs the OpenEXR module); "
+                      "key light assumes irradiance 1, adjust with --key-ratio")
+        up_w = [0.0, 0.0, 1.0]
+        kd = [d[i] * 0.5 - right[i] * 0.8 + up_w[i] * 1.1 for i in range(3)]
+        kl = math.sqrt(sum(x * x for x in kd))
+        kd = [x / kl for x in kd]
+        kdist = 4.0 * radius
+        ka = max(1e-6, a.key_size * radius)
+        kc = [center[i] + kd[i] * kdist for i in range(3)]
+        knrm = [-x for x in kd]                       # faces the part
+        tmp = [0.0, 0.0, 1.0] if abs(knrm[2]) < 0.9 else [1.0, 0.0, 0.0]
+        ku = cross(tmp, knrm)
+        kul = math.sqrt(sum(x * x for x in ku))
+        ku = [x / kul for x in ku]
+        kw = cross(knrm, ku)                          # ku x kw = knrm: fan winding faces the part
+        pts = list(kc)
+        nseg = 32
+        for j in range(nseg):
+            ph = 2 * math.pi * j / nseg
+            pts += [kc[i] + ka * (math.cos(ph) * ku[i] + math.sin(ph) * kw[i]) for i in range(3)]
+        faces = " ".join(f"0 {j + 1} {(j + 1) % nseg + 1}" for j in range(nseg))
+        L = a.key_ratio * e_env * kdist ** 2 / (math.pi * ka ** 2)
+        s += ["scene.materials.mat_keylight.type = matte",
+              "scene.materials.mat_keylight.kd = 0 0 0",
+              "scene.materials.mat_keylight.emission = 1 1 1",
+              f"scene.materials.mat_keylight.emission.gain = {fmt(L, L, L)}",
+              f"scene.materials.mat_keylight.emission.theta = {fmt(a.key_angle)}",
+              "scene.materials.mat_keylight.emission.id = 0",
+              "scene.shapes.keylight.type = inlinedmesh",
+              f"scene.shapes.keylight.vertices = {fmt(*pts)}",
+              f"scene.shapes.keylight.faces = {faces}",
+              "scene.objects.keylight.shape = keylight",
+              "scene.objects.keylight.material = mat_keylight",
+              "scene.objects.keylight.camerainvisible = 1"]
+        print(f"key light: soft disc r = {ka:.3g} at {kdist:.3g} from the part, "
+              f"{a.key_ratio:g} x the environment's light, cone {a.key_angle:g} deg")
     else:
         s += ["scene.lights.sky.type = sky2",
               "scene.lights.sky.dir = -0.5 -0.7 0.6",

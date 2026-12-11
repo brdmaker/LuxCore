@@ -1,12 +1,13 @@
 ---
 name: luxcore-render-cad-part
-description: Use when making a photoreal render (product shot) of a CAD part or assembly with luxcoreconsole - rendering a SolidCraft design with the materials and looks assigned in it (solidcraft_to_luxcore.py), converting STL (e.g. from solidcraft-cli) to PLY with smooth crease-angle normals, framing the camera from the bounding box, studio or daylight lighting, metal and plastic materials, denoising, and judging the result. Ships scripts/luxcore_part_scene.py which writes a ready-to-render scene.
+description: Use when making a photoreal render (product shot) of a CAD part or assembly with luxcoreconsole - rendering a SolidCraft design with the materials and looks assigned in it (solidcraft_to_luxcore.py), converting STL (e.g. from solidcraft-cli) to PLY with smooth crease-angle normals, framing the camera from the bounding box, lighting (default: bundled garage HDR + soft key light; studio, daylight, own HDR maps), metal and plastic materials, denoising, and judging the result. Ships scripts/luxcore_part_scene.py which writes a ready-to-render scene.
 ---
 
 # Photoreal renders of CAD parts
 
 LuxCore cannot read STL, so `scripts/luxcore_part_scene.py` (Python stdlib only) converts
-the part and writes a complete, tuned studio scene around it. Get the CLI first
+the part and writes a complete, tuned scene around it (by default lit by a bundled HDR garage
+with a soft key light). Get the CLI first
 (`luxcore-cli-start`).
 
 ## Quick path
@@ -104,12 +105,16 @@ metal2 override.
 | `--fov` | 30 | degrees, spans the longer image side |
 | `--width/--height` | 1200/900 | |
 | `--spp` / `--time` / `--noise` | 256 / 600 / off | halt conditions (spp or time, whichever first) |
-| `--env` | `studio` | `studio`: key + rim softboxes (camera-invisible, seen in reflections) and a dim fill; `sky`: sun and sky (blue cast, hard shadows) |
+| `--env` | `garage` | `garage`: the bundled Poly Haven skylit garage HDR (`environments/skylit_garage_2k.hdr`, CC0) with a ground floor and a soft key light; `studio`: key + rim softboxes (camera-invisible, seen in reflections) and a dim fill, no HDR; `sky`: sun and sky (blue cast, hard shadows) |
 | `--env-map FILE` | off | equirectangular (360°x180°) environment image (`.exr`/`.hdr`, or `.jpg`/`.png`): lights the part, shows behind it and in reflections; copied into `--out` as `environment.<ext>`; replaces `--env` |
-| `--env-rotate` | 0 | turn the environment about Z (degrees); try 0/90/180/270 at low res and pick |
+| `--env-rotate` | 90 for garage, else 0 | turn the environment about Z (degrees); try 0/90/180/270 at low res and pick |
 | `--env-gain` | 1 | environment brightness |
-| `--floor` | `white` (`shadowcatcher` with `--env-map`) | `white`, `grey`, `ground` (real matte floor in the env map's ground colour), `shadowcatcher`, `none` |
-| `--exposure` | auto | `TONEMAP_LINEAR` scale instead of auto exposure; `1` suits both `studio` and `sky` (the sky is pre-scaled to match); use one value for a consistent series |
+| `--floor` | `ground` with an HDR (garage, `--env-map`), else `white` | `white`, `grey`, `ground` (real matte floor in the env map's ground colour), `shadowcatcher`, `none` |
+| `--key` | `soft` with an HDR, else `off` | soft key light: a camera-invisible emissive **disc** above-left of the camera, its light kept in a cone, for soft but visible shadows (a LuxCore `spot` is a point and gives hard shadows) |
+| `--key-ratio` | 2 | key irradiance on the part / the environment's (measured from the map): 1 = gentle, 3 = crisp product-shot shadows |
+| `--key-size` | 0.5 | disc radius / part radius: larger = softer shadow edges |
+| `--key-angle` | 35 | half-angle of the key's cone (degrees): the pool of light on the floor |
+| `--exposure` | auto | `TONEMAP_LINEAR` scale instead of auto exposure; `1` suits `studio` and `sky` (the sky is pre-scaled to match); the garage is ~1.3x brighter at 1, auto looks right; use one value for a consistent series |
 | `--denoise` | off | Intel OIDN (+ albedo/normal AOVs); 128 spp + denoise looks clean |
 | `--transparent` | off | also `render_alpha.png` (RGBA); pair with `--floor shadowcatcher` (keeps a soft, partly transparent floor shading near the part) or `none` (clean cut-out) |
 | `--crease` | 30 | smooth-normal crease angle in degrees; 0 = flat facets |
@@ -147,6 +152,17 @@ extra lights; see `luxcore-scene-format`).
   (`imagemap` with `channel = alpha`, `gamma = 1`); `wrap = black` keeps it inside its frame.
 
 ## Environment maps (image-based lighting)
+
+**Default: the garage.** With no lighting option the scripts light the part with the bundled
+`environments/skylit_garage_2k.hdr` (Poly Haven, CC0; soft overcast skylight), put it on a
+real floor in the garage's measured concrete colour (`--floor ground`) and add a soft key
+light (`--key soft`). The garage alone gives soft, faint shadows (it has no sun); the key
+light, a camera-invisible disc spotlight from the camera's upper left, adds a visible soft
+shadow and modelling. Its strength is relative to the map's measured irradiance
+(`--key-ratio`, default 2), so it stays balanced for any map and part size. Checked
+2026-12-11 on the lathe chuck and the device example (ratios 0, 1.5, 3 compared; 2 chosen).
+For other HDRs (e.g. the 4K garage EXR in brdmaker/3dassets `environments/`) use `--env-map`;
+the same floor and key defaults apply.
 
 ```bash
 python3 $S part.stl:steel --env-map warehouse.jpg --env-rotate 180 --view low --denoise --out /tmp/r/wh
@@ -200,8 +216,10 @@ python3 $S part.stl:steel --env-map warehouse.jpg --env-rotate 180 --view low --
 
 | Looks like | Fix |
 |---|---|
-| Everything mid-grey, low contrast | auto exposure averaging a big white floor: `--exposure 1` (studio, try 0.7-1.5) |
-| Metal looks flat grey | metals only show what they reflect: keep `studio` (softboxes give highlights); raise roughness for a satin look; `--env sky` for outdoor reflections |
+| Everything mid-grey, low contrast | auto exposure averaging a big white floor (`--env studio`): `--exposure 1` (try 0.7-1.5) |
+| Metal looks flat grey | metals only show what they reflect: the garage gives real reflections; `--env studio` gives clean softbox highlights; raise roughness for a satin look; `--env sky` for outdoor reflections |
+| Shadows too faint / too dark | `--key-ratio` up (3) or down (1); `--key off` for the garage's own light only |
+| Bright ellipse on the floor | the key's cone: widen `--key-angle` (50) or lower `--key-ratio` |
 | Faceted cylinders | STL too coarse or `--crease 0`; export finer tessellation; keep crease 30 |
 | Soft, rounded-looking edges | crease too high (>60): lower it |
 | Speckles / fireflies | more `--spp`, or `--denoise`; metals under `--env sky` (tiny bright sun) need the most |

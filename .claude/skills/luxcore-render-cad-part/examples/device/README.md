@@ -16,8 +16,8 @@ part. All files are original (images drawn with `make_images.py`, DejaVu Sans fo
 export SOLIDCRAFT_CLI=$HOME/solidcraft-bin/solidcraft-cli
 X=../../scripts/solidcraft_to_luxcore.py
 python3 $X device.json --overrides render.json --out /tmp/r/device \
-  --width 800 --height 560 --spp 64 --exposure 1
-luxcoreconsole -d /tmp/r/device render.cfg        # ~30 s on 4 threads
+  --width 800 --height 560 --spp 64
+luxcoreconsole -d /tmp/r/device render.cfg        # ~30-40 s on 4 threads
 ```
 
 What each part of `render.json` does:
@@ -33,8 +33,12 @@ What each part of `render.json` does:
 Rebuild the decals: `python3 ../../scripts/make_decal.py decal.json -o decal.png` (same for
 `knob_scale`). Add `--decal-preview` to the exporter for close-ups of each placed image.
 
-Checked 2026-12-10 with solidcraft-cli 0.27.1 and the luxcore-cli-2026-12-01 build: no warnings,
-render below (800 x 560, 64 spp). The decal checks found that the logo of the earlier version
-ran 1 mm past the housing's top edge; its centre is now z = 14.5.
+Lighting: the scripts' default, the bundled skylit garage HDR (CC0) with a ground floor in its
+measured colour and a soft key light (`--env garage`, `--key soft`); add `--env studio` for the
+older softbox studio.
+
+Checked 2026-12-11 with solidcraft-cli 0.27.1 and the luxcore-cli-2026-12-01 build: no warnings,
+render below (800 x 560, 64 spp, default lighting). The decal checks found that the logo of an
+earlier version ran 1 mm past the housing's top edge; its centre is now z = 14.5.
 
 ![expected render](expected.png)
