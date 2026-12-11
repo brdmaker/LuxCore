@@ -6,4 +6,4 @@ filed here as documents: `issues/NNNN-short-title.md`, one per problem, with a `
 
 | # | Title | Status |
 |---|---|---|
-| 0001 | [White lines along bevelled metal edges](issues/0001-white-edge-lines-with-bevel.md) | Open |
+| 0001 | [White lines along bevelled metal edges](issues/0001-white-edge-lines-with-bevel.md) | Not a bug (specular glint) |

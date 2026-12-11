@@ -1,6 +1,6 @@
 # White lines along the edges and corners of a bevelled metal plate in a render
 
-Status: Open (filed 2026-12-10, reproduced on a minimal plate)
+Status: Not a bug (filed 2026-12-10; analysed 2026-12-11: a specular glint of the light sources in the bevel's rounded edge, physically expected on polished metal; mitigations below)
 
 ## Observed
 
@@ -45,4 +45,38 @@ with `--denoise`, right without.
 - whether other materials (plastic, paint) show it
 - whether `--floor none` or a darker environment removes the line (reflection of the white floor)
 - whether metallic material plus bevel is needed
+
+## Analysis (2026-12-11)
+
+Reproduced with `luxcore_part_scene.py` at `claude/bold-gauss-8rzxny` 3eb66fc2 and the luxcore-cli-2026-12-01 build.
+**The default lighting changed on 2026-12-11** (garage HDR + soft key light); to reproduce the original studio setup
+add `--env studio` to `repro.sh`'s command. Crops of the plate's near edge and right chamfer, all `--bevel 0.3`,
+64 spp (`0001/experiments.png`):
+
+![experiments](0001/experiments.png)
+
+| Case | Line |
+|---|---|
+| `aluminium`, studio (the report) | thin bright white line |
+| `clay` (matte), studio | **no line**: the edge only shades a little lighter, as a rounded diffuse edge does |
+| `aluminium-blasted` (rough metal), studio | softer, dimmer, wider: what a reflection does when the surface gets rougher |
+| `aluminium`, studio, `--exposure 0.15` | still far brighter than the plate: it mirrors something very bright, not a shading error |
+| `aluminium`, garage HDR + key light | present: the edge now mirrors the skylights and the key light |
+
+Conclusion: the line is a **specular glint**. The bevel turns the sharp edge into a 0.3 mm round whose normal sweeps
+from the top face to the side face, so somewhere across the round it reflects the studio softboxes (radiance ~4,
+against ~0.2 for what the flat top reflects). Polished aluminium (`metal2` aluminium, roughness 0.08) is nearly
+colourless, so the glint is white, and it clips in the tone mapping. It appears only on edges whose angle mirrors a
+light (the near long edge and the right chamfers here), and its width (~1 px at 800 px for a 0.3 mm round on a 200 mm
+plate) matches the radius. A normal error in the bevel would show on every bevelled edge and on matte materials too.
+A real polished plate with 0.3 mm edges shows the same thin bright line.
+
+## If the line is unwanted
+
+- Use a finish that matches a real machined or blasted plate: `aluminium-blasted`, or `{"finish": ...}` with more
+  roughness; the glint widens and dims.
+- Smaller bevel for that body (`render.json` `"bevel": {"bodies": {"Plate": 0.1}}`) or none (`0`).
+- Dimmer or no reflected lights: `--key-ratio 1` with the garage, or `--env garage` instead of `--env studio`.
+
+Documented in the `luxcore-render-cad-part` skill's troubleshooting table.
 
