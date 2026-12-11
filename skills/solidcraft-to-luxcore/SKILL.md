@@ -17,7 +17,8 @@ description: Use when rendering a SolidCraft part or assembly (script .json, des
    shares it). A name SolidCraft still refuses is skipped with a warning and the placeholder,
    not a failed export;
 3. converts each look to a LuxCore material, smooths normals inside each B-rep face only
-   (curved faces smooth, CAD edges sharp), and writes a studio scene with
+   (curved faces smooth, CAD edges sharp), and writes the scene (by default: garage HDR, ground
+   floor, soft key light) with
    `luxcore_part_scene.py`.
 
 ## 1. Setup (once per session, ~2 min)
@@ -119,13 +120,19 @@ Sources: script `.json`, design `.sc`, or `.step` (started with `--in`).
 | `--cwd DIR` | folder the script runs in (default: the source's folder) |
 
 Every other option goes to the scene writer: `--view iso|front|low|top|...`, `--zoom`,
-`--width/--height` (portrait for tall parts), `--spp`, `--time`, `--exposure 1`,
-`--env studio|sky`, `--env-map pano.exr --env-rotate 180`, `--floor`, `--transparent`,
-`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`. Real HDR environments to light with
-are stored in brdmaker/3dassets `environments/` (e.g. `skylit-garage/skylit_garage_4k.exr`);
-with `--env-map` the floor takes the map's measured ground colour. For small products add
-`--floor ground` (a real floor: true contact shadows); the default shadow catcher suits large
-objects and high views (a small part seen from low down looks like it floats).
+`--width/--height` (portrait for tall parts), `--spp`, `--time`, `--exposure`, `--env`,
+`--env-map pano.exr --env-rotate 180`, `--floor`, `--key`, `--key-ratio`, `--transparent`,
+`--denoise`, `--bevel MM`. See `luxcore-render-cad-part`.
+
+**Lighting by default:** the bundled skylit garage HDR (Poly Haven, CC0) lights the part and
+shows in its reflections, the part stands on a real floor in the garage's measured concrete
+colour, and a soft key light (a camera-invisible disc spotlight from the camera's upper left)
+adds a visible soft shadow. Tune with `--key-ratio` (1 gentle .. 3 crisp) and `--key-size`,
+`--key off` for the garage alone, `--env studio` for the older softbox studio. Other HDRs:
+`--env-map` (e.g. brdmaker/3dassets `environments/skylit-garage/skylit_garage_4k.exr` for
+sharper reflections); the floor and key defaults apply to them too. `--floor shadowcatcher`
+shows the map's own floor instead (large objects, high views; a small part seen from low down
+looks like it floats).
 
 **Time:** each solidcraft-cli run rebuilds the whole model, and the exporter needs two. The
 PSU enclosure in brdmaker/brdmot (280 bodies, an inserted KiCad STEP board, 760k triangles)

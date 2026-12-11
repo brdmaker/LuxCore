@@ -11,7 +11,7 @@ Reads everything through solidcraft-cli (no SolidCraft code is linked or copied)
 A body whose look SolidCraft refuses is rendered with the placeholder and a warning.
 Then each body is split by look, normals are smoothed inside each B-rep face only (real CAD edges
 stay sharp, curved faces stay smooth), SolidCraft's metal/roughness PBR look is converted to a
-LuxCore `disney` material, and luxcore_part_scene.py writes the studio scene around it.
+LuxCore `disney` material, and luxcore_part_scene.py writes the scene around it.
 
 Usage
   solidcraft_to_luxcore.py part.json --out /tmp/r/part [--looks looks.json] [--overrides render.json] [scene options]
