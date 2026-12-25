@@ -8,7 +8,7 @@ only the build output and its docs, no source history. It replaces
 |---|---|
 | `luxcore-cli-linux-x86_64.tar.xz` | `bin/luxcoreconsole`, `lib/` (Open Image Denoise 2.5.0, oneTBB 2023.0.0), `COPYING.txt`, `BUILDINFO.txt` |
 | `SHA256SUMS` | SHA-256 of the tarball |
-| `skills/` | agent skills for this build (snapshot of `.claude/skills` on `claude/bold-gauss-8rzxny`), including `solidcraft-to-luxcore`, the exporter scripts and `luxcore-render-cad-part/examples/device` |
+| `skills/README.md` | pointer: the agent skills (and the exporter scripts) moved to **brdmaker/brdskills** on 2026-12-25 |
 
 ## Build
 - Source: upstream `LuxCoreRender/LuxCore` `main` at `4af33377` (merge of PR #779),
@@ -27,13 +27,13 @@ tar -xJf luxcore-cli-linux-x86_64.tar.xz
 luxcore-cli-linux-x86_64/bin/luxcoreconsole -h
 ```
 Needs glibc >= 2.38, libstdc++ with `GLIBCXX_3.4.31` and `libgomp1` (Ubuntu 24.04,
-Debian 13 or newer). See `skills/luxcore-cli-start/SKILL.md`.
+Debian 13 or newer). See the `luxcore-cli-start` skill in brdmaker/brdskills.
 
 ## Tested (2026-12-01, 4 CPU threads)
 - `scenes/cornell/cornell.cfg`, PATHCPU, 32 spp: correct image.
 - Upstream regression test `BevelShapeWithoutConvexEdges` (with pyluxcore from the same
   build): 3/3 pass; the flat-quad and concave-fold bevel scenes render instead of crashing.
-- `skills/luxcore-render-cad-part/examples/device` (finishes, bevel, display image, LEDs,
+- `luxcore-render-cad-part/examples/device` (now in brdmaker/brdskills) (finishes, bevel, display image, LEDs,
   decal): matches `expected.png` within noise (mean difference 0.03/255), 26 s.
 - STL path (`luxcore_part_scene.py`, paint finish, bevel) and the brdmot PSU enclosure with
   its inserted KiCad board (280 bodies, 760k triangles): 16 s at 800x550, 48 spp.
