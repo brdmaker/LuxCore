@@ -180,13 +180,17 @@ void PathOCLRenderEngine::MergeThreadFilms() {
 		GetFilm().GetDenoiser().Clear();
 
 		for (size_t i = 0; i < renderOCLThreads.size(); ++i) {
-			if (renderOCLThreads[i])
+			// threadFilms may be empty if the thread was stopped/freed (e.g.
+			// after a device error): indexing it would be undefined behavior
+			if (renderOCLThreads[i] &&
+					!((PathOCLOpenCLRenderThread *)(renderOCLThreads[i]))->threadFilms.empty())
 				GetFilm().AddFilm((((PathOCLOpenCLRenderThread *)(renderOCLThreads[i]))->threadFilms[0]->GetFilm()));
 		}
 
 		if (renderNativeThreads.size() > 0) {
 			// All threads use the film of the first one
-			if (renderNativeThreads[0])
+			if (renderNativeThreads[0] &&
+					static_cast<PathOCLNativeRenderThread *>(renderNativeThreads[0])->threadFilm)
 				GetFilm().AddFilm(
 					*static_cast<PathOCLNativeRenderThread *>(renderNativeThreads[0])->threadFilm
 				);
@@ -281,6 +285,7 @@ PropertiesUPtr PathOCLRenderEngine::ToProperties(const Properties &cfg) {
 			cfg.Get(GetDefaultProps()->Get("renderengine.type")) <<
 			PathTracer::ToProperties(cfg) <<
 			cfg.Get(GetDefaultProps()->Get("pathocl.pixelatomics.enable")) <<
+			cfg.Get(GetDefaultProps()->Get("pathocl.compaction.mask")) <<
 			cfg.Get(GetDefaultProps()->Get("opencl.task.count")) <<
 			Sampler::ToProperties(cfg) <<
 			PhotonGICache::ToProperties(cfg);
@@ -299,6 +304,7 @@ PropertiesUPtr PathOCLRenderEngine::GetDefaultProps() {
 			Property("renderengine.type")(GetObjectTag()) <<
 			PathTracer::GetDefaultProps() <<
 			Property("pathocl.pixelatomics.enable")(true) <<
+			Property("pathocl.compaction.mask")(0u) <<
 			Property("opencl.task.count")("AUTO") <<
 			PhotonGICache::GetDefaultProps();
 

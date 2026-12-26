@@ -148,8 +148,7 @@ public:
 		ExtMeshProp<Spectrum>::Layer meshCols = nullptr,
 		ExtMeshProp<float>::Layer meshAlphas = nullptr,
 		const float bRadius = 0.f,
-		const std::string &shapeName = "",
-		bool compactVertices = true
+		const std::string &shapeName = ""
 	);
 	ExtTriangleMesh(
 		const Shape &shape,
@@ -158,8 +157,7 @@ public:
 		std::optional<std::span<UV>> meshUVs,
 		std::optional<std::span<Spectrum>> meshCols,
 		std::optional<std::span<float>> meshAlphas,
-		const float bRadius = 0.f,
-		bool compactVertices = true
+		const float bRadius = 0.f
 	);
 	ExtTriangleMesh(
 		const Shape &shape,
@@ -168,8 +166,40 @@ public:
 		std::optional<ExtMeshProp<UV>> meshUVs,
 		std::optional<ExtMeshProp<Spectrum>> meshCols,
 		std::optional<ExtMeshProp<float>> meshAlphas,
-		const float bRadius = 0.f,
-		bool compactVertices = true
+		const float bRadius = 0.f
+	);
+	// Tag for views built from already-local data with an explicit
+	// local->canonical vertex map (built by MakeGlobalView): no compaction is
+	// run (the triangles and per-vertex arrays are already local-sized), only
+	// the mapped positions are materialized (one row per local vertex), so a
+	// view costs O(its own vertex count), not O(the Shape's canonical count).
+	// The "always a vertex map" rule still holds.
+	struct LocalDataTag { };
+	ExtTriangleMesh(
+		const Shape &shape,
+		TriangleBuffer&& meshTris,
+		NormalBuffer&& meshNormals,
+		std::optional<ExtMeshProp<UV>> meshUVs,
+		std::optional<ExtMeshProp<Spectrum>> meshCols,
+		std::optional<ExtMeshProp<float>> meshAlphas,
+		const float bRadius,
+		LocalDataTag,
+		std::vector<u_int>&& vertexMap
+	);
+	// Tag for meshes whose triangles and per-vertex arrays are already indexed
+	// by the Shape's canonical (global) vertex indices: no compaction, no
+	// vertex map (nullopt = identity), mappedVertices stays empty and the
+	// vertex accessors read the Shape's buffer directly.
+	struct GlobalDataTag { };
+	ExtTriangleMesh(
+		const Shape &shape,
+		TriangleBuffer&& meshTris,
+		NormalBuffer&& meshNormals,
+		std::optional<ExtMeshProp<UV>> meshUVs,
+		std::optional<ExtMeshProp<Spectrum>> meshCols,
+		std::optional<ExtMeshProp<float>> meshAlphas,
+		const float bRadius,
+		GlobalDataTag
 	);
 	~ExtTriangleMesh() { };
 	void Delete() override;
@@ -259,9 +289,19 @@ public:
 	// buffer. Built at construction from the triangle buffer (always, even
 	// when identity). Used at runtime by the vertex accessors and by
 	// MakeGlobalView to rebuild global-indexed views.
+	// Replace the vertex map (e.g. a caller-supplied local->global map over
+	// the Shape's canonical buffer, as exported with vertex_indices). The
+	// per-vertex arrays stay in local index space; the invariant that every
+	// map entry is in range of the Shape's buffer is enforced at
+	// registration (Scene::RegisterMeshShape)
 	void SetVertexMap(std::vector<u_int> &&m) { vertexMap = std::move(m); }
-	const std::vector<u_int>& GetVertexMap() const { return vertexMap; }
-	bool HasVertexMap() const { return !vertexMap.empty(); }
+	void ClearVertexMap() { vertexMap.reset(); }
+	const std::optional<std::vector<u_int>>& GetVertexMap() const { return vertexMap; }
+	bool HasVertexMap() const { return vertexMap.has_value(); }
+	// local->canonical translation; identity when there is no map
+	u_int MapLocalToGlobal(const u_int local) const {
+		return vertexMap ? (*vertexMap)[local] : local;
+	}
 
 	// Build vertexMap from the triangle buffer, remap the triangle indices
 	// to local ones and compact all the per-vertex data (positions, normals,
@@ -419,14 +459,29 @@ public:
 	// Used by serialization (see boost::serialization load_construct_data)
 	explicit ExtTriangleMesh(const Shape &s) : Mesh(s), TriangleMesh(s), ExtMesh(s) { }
 
+	// Common tail of the constructors: validates and installs the per-mesh
+	// data layers
+	void InitProps(
+		NormalBuffer&& meshNormals,
+		std::optional<ExtMeshProp<UV>> meshUVs,
+		std::optional<ExtMeshProp<Spectrum>> meshCols,
+		std::optional<ExtMeshProp<float>> meshAlphas
+	);
+	// Registered-mesh init: always compacts through the vertex map
 	void Init(
 		NormalBuffer&& meshNormals,
 		std::optional<ExtMeshProp<UV>> meshUVs,
 		std::optional<ExtMeshProp<Spectrum>> meshCols,
-		std::optional<ExtMeshProp<float>> meshAlphas,
-		bool compactVertices = true
+		std::optional<ExtMeshProp<float>> meshAlphas
 	);
-
+	// Global-data init (GlobalDataTag): installs the layers as-is and only
+	// preprocesses; no compaction, vertexMap stays nullopt (identity)
+	void InitGlobal(
+		NormalBuffer&& meshNormals,
+		std::optional<ExtMeshProp<UV>> meshUVs,
+		std::optional<ExtMeshProp<Spectrum>> meshCols,
+		std::optional<ExtMeshProp<float>> meshAlphas
+	);
 	void Preprocess();
 	void PreprocessBevel();
 
@@ -441,7 +496,10 @@ public:
 		ar & hasNormals;
 		auto vertCount = GetTotalVertexCount();
 		auto triCount = tris.Count();
-		ar & vertexMap;
+		const bool hasVertexMap = HasVertexMap();
+		ar & hasVertexMap;
+		if (hasVertexMap)
+			ar & *vertexMap;
 		if (HasNormals())
 			for (u_int i = 0; i < vertCount; ++i)
 				ar & normals[i];
@@ -461,8 +519,15 @@ public:
 
 		bool hasNormals;
 		ar & hasNormals;
-		ar & vertexMap;
-		auto vertCount = vertexMap.size();
+		bool hasVertexMap;
+		ar & hasVertexMap;
+		if (hasVertexMap) {
+			std::vector<u_int> m;
+			ar & m;
+			vertexMap = std::move(m);
+		} else
+			vertexMap.reset();
+		auto vertCount = vertexMap ? vertexMap->size() : 0;
 		auto triCount = tris.Count();
 		if (hasNormals) {
 			normals.Allocate(vertCount);
@@ -508,7 +573,9 @@ public:
 	std::vector<u_int> creasePairs;    // flat (v0, v1) pairs
 	std::vector<float> creaseWeights;  // one sharpness per pair
 
-	std::vector<u_int> vertexMap;      // local->global vertex map (see above)
+	// local->global vertex map (see above); nullopt = identity (the mesh's
+	// triangles index the Shape's canonical buffer directly, no compaction)
+	std::optional<std::vector<u_int>> vertexMap;
 	VertexBuffer mappedVertices;       // compacted positions (mappedVertices[local])
 
 	std::unique_ptr<BevelCylinder[]> bevelCylinders;

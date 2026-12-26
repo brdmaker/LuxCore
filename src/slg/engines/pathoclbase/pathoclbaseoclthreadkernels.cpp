@@ -28,13 +28,13 @@
 #include "luxrays/utils/ocl.h"
 #include "luxrays/devices/ocldevice.h"
 #include "luxrays/kernels/kernels.h"
+#include "luxrays/kernels/kernelpath.h"
 
 #include "luxcore/cfg.h"
 
 #include "slg/slg.h"
 #include "slg/kernels/kernels.h"
 #include "slg/kernels/kernelsources.h"
-#include "luxrays/utils/embeddedspirv.h"
 #include "slg/renderconfig.h"
 #include "slg/engines/pathoclbase/pathoclbase.h"
 #include "slg/samplers/sobol.h"
@@ -122,10 +122,23 @@ void PathOCLBaseOCLRenderThread::InitKernels() {
 			MachineEpsilon::GetMin(), MachineEpsilon::GetMax());
 
 	const string kernelSource = GetKernelSources();
-	const string microKernelSource = slg::ocl::KernelSource_pathoclbase_kernels_micro;
+	string microKernelSource = slg::ocl::KernelSource_pathoclbase_kernels_micro;
+
+	if (compactionMask) {
+		kernelsParameters.push_back("-D SLG_PATH_COMPACTION");
+		microKernelSource += slg::ocl::KernelSource_pathoclbase_kernels_compaction;
+		SLG_LOG("[PathOCLBaseRenderThread::" << threadIndex << "] Path compaction mask: " << compactionMask);
+	}
+
 	// The full source (i.e. including micro-kernels) is used for the hash and
 	// the debug dump
 	const string fullKernelSource = kernelSource + microKernelSource;
+
+	// Log the kernel delivery path selected for this kernel (the paths are
+	// tested in the priority order CUDA > OpenCL, see docs/KERNELS.md)
+	SLG_LOG("[PathOCLBaseOCLRenderThread::" << threadIndex << "] Kernel delivery path: " <<
+		luxrays::KernelPathToString(luxrays::SelectKernelPath(
+			renderEngine->selectedDeviceDescs)));
 
 	if (renderEngine->writeKernelsToFile) {
 		// Some debug code to write the OpenCL kernel source to a file
@@ -157,68 +170,20 @@ void PathOCLBaseOCLRenderThread::InitKernels() {
 
 	SLG_LOG("[PathOCLBaseRenderThread::" << threadIndex << "] Compiling kernels ");
 
-	// On OpenCL devices, split the micro-kernels in single-kernel programs so
-	// that they can be compiled in parallel by the driver. It is worth because
-	// drivers running the compiler on the host (i.e. AMD, Intel) can compile
-	// multiple programs concurrently. NVIDIA users are expected to use the
-	// CUDA path (where the monolithic source is kept: nvrtc is fast and the
-	// driver serializes concurrent builds anyway).
+	// On OpenCL devices, split the micro-kernels in single-kernel programs:
+	// host-compiler drivers (i.e. AMD, Intel) build each program separately,
+	// which is more robust than building the whole monolithic source at once
+	// (some drivers fail or even abort on the large monolithic program).
+	// NVIDIA users are expected to use the CUDA path (where the monolithic
+	// source is kept: nvrtc is fast and the driver serializes concurrent
+	// builds anyway).
 	//
-	// The feature can be disabled with opencl.splitkernels.enable = 0 (e.g. in
-	// case of a driver deadlocking on concurrent builds).
+	// The feature can be disabled with opencl.splitkernels.enable = 0.
 	//
-	// If there is an embedded pre-compiled SPIR-V module for the monolithic
-	// source, the split is not used: all the kernels are loaded from the one
-	// program obtained by translating the SPIR-V module (there is nothing
-	// left to compile in parallel).
 	const bool isCUDADevice = (intersectionDevice.GetDeviceDesc().GetType() & DEVICE_TYPE_CUDA_ALL) != 0;
-	const bool hasEmbeddedSPIRV = intersectionDevice.HasEmbeddedSPIRV(kernelsParameters, fullKernelSource);
-	const bool splitKernels = !isCUDADevice && !hasEmbeddedSPIRV &&
+	const bool splitKernels = !isCUDADevice &&
 			renderEngine->renderConfig.GetConfig().Get(
 				Property("opencl.splitkernels.enable")(true)).Get<bool>();
-
-	// SPIR-V modules are embedded in the binaries but none of them matches
-	// these kernels: don't fall back silently to the source compilation.
-	// Note: not a warning for CUDA devices, which use their own compilation
-	// path and are not covered by the SPIR-V pre-compilation.
-	if (!isCUDADevice && !hasEmbeddedSPIRV && luxrays::HasEmbeddedSPIRVModules()) {
-		// Note: the message is sent through the LuxRays handler (and not
-		// with SLG_LOG) because the SLG sub-system log is disabled during a
-		// luxcore::KernelCacheFill() call (see KernelCacheFillMode), while
-		// the LuxRays one is left enabled exactly because it carries the
-		// kernel compilation messages.
-		if (slg::LuxRays_DebugHandler) {
-			// Distinguish the case of a device without SPIR-V ingestion
-			// support (a driver limitation, there is nothing to re-build)
-			// from the case of embedded modules not matching these kernels
-			bool supportsIngestion = false;
-			try {
-				const auto& oclDeviceDesc =
-					dynamic_cast<OpenCLDeviceDescriptionConstRef>(intersectionDevice.GetDeviceDesc());
-				supportsIngestion = oclKernelPersistentCache::SupportsSPIRVIngestion(
-					oclDeviceDesc.GetOCLDevice());
-			}
-			catch (std::bad_cast&) {}
-
-			std::stringstream warningSS;
-			warningSS << "[PathOCLBaseRenderThread::" << threadIndex << "] ";
-			if (supportsIngestion) {
-				warningSS << "WARNING: the embedded "
-					"pre-compiled SPIR-V modules don't match these kernels: they are probably "
-					"stale (i.e. the kernel sources have been modified after the bake) or the "
-					"kernel parameters differ (e.g. non-default scene.epsilon.* properties). "
-					"The kernels will be compiled from source. (Re-build the modules, e.g. "
-					"with 'make spirv' followed by 'make <target>'.)";
-			} else {
-				warningSS << "The device doesn't support the ingestion of SPIR-V modules "
-					"(the cl_khr_il_program OpenCL extension is missing, e.g. the NVIDIA "
-					"and the AMD Windows OpenCL drivers): the embedded pre-compiled "
-					"SPIR-V modules can not be used and the kernels will be compiled "
-					"from source. (Expected: nothing to re-build.)";
-			}
-			slg::LuxRays_DebugHandler(warningSS.str().c_str());
-		}
-	}
 
 	std::vector<HardwareDevice::ProgramRequest> requests;
 	std::unordered_map<std::string, std::size_t> microKernelIndex;
@@ -282,6 +247,14 @@ void PathOCLBaseOCLRenderThread::InitKernels() {
 		// Assign to class members
 		microKernel = std::move(kernel);
 		advancePathsWorkGroupSize = std::min(advancePathsWorkGroupSize, workGroupSize);
+	}
+
+	if (compactionMask) {
+		size_t workGroupSize;
+		std::tie(compactKernel, workGroupSize) =
+			CompileKernel(intersectionDevice, *programs[0], "AdvancePaths_COMPACT");
+		std::tie(compactEndKernel, workGroupSize) =
+			CompileKernel(intersectionDevice, *programs[0], "AdvancePaths_COMPACT_END");
 	}
 
 	SLG_LOG("[PathOCLBaseRenderThread::" << threadIndex
@@ -436,6 +409,11 @@ void PathOCLBaseOCLRenderThread::SetAllAdvancePathsKernelArgs(const u_int filmIn
 		SetAdvancePathsKernelArgs(advancePathsKernel_MK_NEXT_SAMPLE, filmIndex);
 	if (advancePathsKernel_MK_GENERATE_CAMERA_RAY)
 		SetAdvancePathsKernelArgs(advancePathsKernel_MK_GENERATE_CAMERA_RAY, filmIndex);
+
+	if (compactionMask) {
+		intersectionDevice.SetKernelArg(compactKernel, 0, tasksStateBuff);
+		intersectionDevice.SetKernelArg(compactKernel, 1, activeTasksBuff);
+	}
 }
 
 void PathOCLBaseOCLRenderThread::SetKernelArgs() {
@@ -459,24 +437,43 @@ void PathOCLBaseOCLRenderThread::SetKernelArgs() {
 	SetInitKernelArgs(0);
 }
 
+// Run a micro-kernel only on the tasks in the given state if the compaction is
+// enabled for it, otherwise on all tasks
+void PathOCLBaseOCLRenderThread::EnqueueCompactedKernel(HardwareDeviceKernelRPtr kernel,
+		const slg::ocl::pathoclbase::PathState state, const u_int maskBit) {
+	const HardwareDeviceRange taskRange(renderEngine->taskCount);
+	const HardwareDeviceRange workGroupRange(advancePathsWorkGroupSize);
+	const bool compact = (compactionMask & maskBit);
+
+	if (compact) {
+		intersectionDevice.SetKernelArg(compactKernel, 2, (u_int)state);
+		intersectionDevice.EnqueueKernel(compactKernel, taskRange, workGroupRange);
+	}
+
+	intersectionDevice.EnqueueKernel(kernel, taskRange, workGroupRange);
+
+	if (compact)
+		intersectionDevice.EnqueueKernel(compactEndKernel, workGroupRange, workGroupRange);
+}
+
 void PathOCLBaseOCLRenderThread::EnqueueAdvancePathsKernel() {
 	const u_int taskCount = renderEngine->taskCount;
 
 	// Micro kernels version
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_RT_NEXT_VERTEX,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
+	EnqueueCompactedKernel(advancePathsKernel_MK_RT_NEXT_VERTEX,
+			slg::ocl::pathoclbase::MK_RT_NEXT_VERTEX, 2u);
 	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_HIT_NOTHING,
 			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_HIT_OBJECT,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_RT_DL,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_DL_ILLUMINATE,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_DL_SAMPLE_BSDF,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
-	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_GENERATE_NEXT_VERTEX_RAY,
-			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
+	EnqueueCompactedKernel(advancePathsKernel_MK_HIT_OBJECT,
+			slg::ocl::pathoclbase::MK_HIT_OBJECT, 32u);
+	EnqueueCompactedKernel(advancePathsKernel_MK_RT_DL,
+			slg::ocl::pathoclbase::MK_RT_DL, 8u);
+	EnqueueCompactedKernel(advancePathsKernel_MK_DL_ILLUMINATE,
+			slg::ocl::pathoclbase::MK_DL_ILLUMINATE, 16u);
+	EnqueueCompactedKernel(advancePathsKernel_MK_DL_SAMPLE_BSDF,
+			slg::ocl::pathoclbase::MK_DL_SAMPLE_BSDF, 4u);
+	EnqueueCompactedKernel(advancePathsKernel_MK_GENERATE_NEXT_VERTEX_RAY,
+			slg::ocl::pathoclbase::MK_GENERATE_NEXT_VERTEX_RAY, 1u);
 	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_SPLAT_SAMPLE,
 			HardwareDeviceRange(taskCount), HardwareDeviceRange(advancePathsWorkGroupSize));
 	intersectionDevice.EnqueueKernel(advancePathsKernel_MK_NEXT_SAMPLE,

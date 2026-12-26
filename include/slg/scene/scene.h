@@ -35,8 +35,8 @@
 #include "slg/utils/pathinfo.h"
 #include "slg/editaction.h"
 #include "slg/lights/lightsourcedefs.h"
-#include "slg/shapes/strands.h"
-#include "slg/shapes/subdiv_corner_data.h"
+#include "slg/shape_modifiers/strands.h"
+#include "slg/shape_modifiers/subdiv_corner_data.h"
 #include "slg/textures/texturedefs.h"
 #include "slg/materials/materialdefs.h"
 #include "slg/scene/sceneobjectdefs.h"
@@ -53,6 +53,9 @@ namespace slg {
 class PathVolumeInfo;
 class BSDF;
 class ImageMapConfig;
+
+// Shape modifier source-resolution helper (defined in parseshapes.cpp).
+struct ShapeModifierSourceResolver;
 
 	// OpenCL data types
 namespace ocl {
@@ -142,16 +145,17 @@ public:
 	// Use one of the following methods, do not directly call extMeshCache.DefineExtMesh()
 	ReturnType<ExtMesh> DefineMesh(ExtMeshUPtr&& mesh);
 
-	// Define a mesh together with the Shape it is built on (the mesh holds a
-	// const reference to the Shape): the Shape is adopted into the scene
-	// shape definitions, so it outlives the mesh
-	ReturnType<ExtMesh> DefineMesh(ExtMeshUPtr&& mesh, luxrays::ShapeUPtr&& shape);
-
 	ReturnType<ExtTriangleMesh> DefineMesh(ExtTriangleMeshUPtr&& mesh);
 
 	ReturnType<ExtInstanceTriangleMesh> DefineMesh(ExtInstanceTriangleMeshUPtr&& mesh);
 
 	ReturnType<ExtMotionTriangleMesh> DefineMesh(ExtMotionTriangleMeshUPtr&& mesh);
+
+	// Batch version of DefineMesh(ExtTriangleMeshUPtr&&) for bulk definition
+	// (e.g. Scene.DefineShapeExt): one lock, one cache Reserve, one edit flag
+	// for the whole batch instead of one per mesh. Redefinition of an
+	// already-defined name falls back to the full single-mesh path.
+	void DefineMeshBatch(std::vector<ExtTriangleMeshUPtr> &&meshes);
 
 	// Serializes mesh definition/AOV mutations (DefineMesh*, SetMesh*AOV,
 	// DeleteUnreferencedMeshes) so that pyluxcore can call them concurrently
@@ -162,6 +166,7 @@ public:
 	std::recursive_mutex &MeshDefMutex() { return meshDefMtx; }
 
 	ReturnType<ExtTriangleMesh> DefineMesh(
+		const std::string meshName,
 		const std::string &shapeName,
 		luxrays::VertexBuffer&& p,
 		luxrays::TriangleBuffer&& vi,
@@ -172,6 +177,7 @@ public:
 	);
 
 	ReturnType<ExtTriangleMesh> DefineMesh(
+		const std::string meshName,
 		const std::string &shapeName,
 		luxrays::VertexBuffer&& p,
 		luxrays::TriangleBuffer&& vi,
@@ -182,14 +188,14 @@ public:
 	);
 
 	ReturnType<ExtTriangleMesh> DefineMeshExt(
+		const std::string meshName,
 		const std::string &shapeName,
 		luxrays::VertexBuffer&& p,
 		luxrays::TriangleBuffer&& vi,
 		luxrays::NormalBuffer&& n,
 		std::optional<luxrays::ExtMeshProp<luxrays::UV>> uvs,
 		std::optional<luxrays::ExtMeshProp<luxrays::Spectrum>> cols,
-		std::optional<luxrays::ExtMeshProp<float>> alphas,
-		const std::optional<std::string> &submeshName = std::nullopt
+		std::optional<luxrays::ExtMeshProp<float>> alphas
 	);
 
 	ReturnType<ExtInstanceTriangleMesh> DefineMesh(
@@ -220,6 +226,7 @@ public:
 	bool IsTextureDefined(const std::string &texName) const;
 	bool IsMaterialDefined(const std::string &matName) const;
 	bool IsMeshDefined(const std::string &meshName) const;
+	bool IsShapeDefined(const std::string &meshName) const;
 
 	void Parse(luxrays::PropertiesRPtr props);
 
@@ -232,6 +239,42 @@ public:
 			const luxrays::Transform &trans, const u_int dstObjID);
 	void DuplicateObject(const std::string &srcObjName, const std::string &dstObjName,
 			const luxrays::MotionSystem &ms, const u_int dstObjID);
+	// Batch version: duplicates srcObjName count times (dst names are
+	// dstObjNamePrefix + index). The source object lookup and mesh type
+	// resolution are hoisted out of the per-instance loop, and each new
+	// instance mesh reference is taken from DefineMesh's return value
+	// instead of a second cache lookup (one name hash per instance instead
+	// of several)
+	void DuplicateObjects(const std::string &srcObjName, const std::string &dstObjNamePrefix,
+			const u_int count, const float *transMats, const u_int *objectIDs);
+	// Variant taking the source object and base mesh already resolved (by
+	// the caller, before any appends): avoids a by-name cache lookup per
+	// source while the index vectors' pending tails are growing
+	void DuplicateObjects(SceneObject &srcObj, ExtTriangleMesh &baseMesh,
+			const std::string &dstObjNamePrefix,
+			const u_int count, const float *transMats, const u_int *objectIDs);
+	// Batch-over-sources variant: resolves ALL source objects and their base
+	// meshes up front — while the cache index tails are still empty, so the
+	// lookups are pure binary searches instead of triggering an O(n) merge of
+	// the growing sorted prefix on every source — then duplicates each source
+	// via the reference-based overload. dst names are srcObjName + suffix +
+	// index. The caller (SceneImpl::DuplicateObjects) finalizes the caches
+	// once after the whole batch.
+	void DuplicateObjects(const std::vector<std::string> &srcObjNames,
+			const std::string &dstObjNameSuffix,
+			const u_int count, const float *transMats, const u_int *objectIDs);
+	// Preallocate the mesh/object caches for a duplication batch of n total
+	// new instances (must be called once before the DuplicateObjects loop,
+	// not per source object: the index maps rehash on reserve)
+	void ReserveDuplication(const size_t n) {
+		extMeshCache.Reserve(extMeshCache.GetSize() + n);
+		objDefs.Reserve(objDefs.GetSize() + n);
+	}
+	// Phase B of DuplicateObjects: inserts one pre-built duplicate instance
+	// into the mesh/object caches. Must be called with meshDefMtx held.
+	void InsertDuplicateInstance(SceneObject &srcObj, const uint64_t instHash,
+			const std::string &instName, ExtInstanceTriangleMeshUPtr &&instMesh,
+			const uint64_t dstHash, const std::string &dstName, SceneObjectUPtr &&dstObj);
 	void UpdateObjectMaterial(const std::string &objName, const std::string &matName);
 	void UpdateObjectTransformation(const std::string &objName, const luxrays::Transform &trans);
 
@@ -280,16 +323,28 @@ public:
 	auto& GetExtMeshes() { return extMeshCache; }
 	const auto& GetExtMeshes() const { return extMeshCache; }
 
+	luxrays::Spectrum GetColor(const luxrays::Property &prop);
+	TextureConstRef GetTexture(const luxrays::Property &prop) const;
+
 	// Shape handles: one Shape per object, grouping its submeshes and owning
-	// the canonical shared point buffer. Shapes are created automatically by
-	// DefineMesh (from the mesh shape name, defaulting to the mesh name), or
-	// directly with DefineShape(). Shape modifiers take a Shape as input.
-	auto& GetShapes() { return shapeDefs; }
+	// the canonical shared point buffer. Shapes are defined with
+	// DefineShape() before the meshes referencing them are defined with
+	// DefineMesh(). Shape modifiers take a Shape as input.
 	const auto& GetShapes() const { return shapeDefs; }
+	// Define a Shape handle. A Shape already registered under the same name
+	// is NOT replaced (meshes hold a const reference to their Shape, so
+	// replacing it would dangle them): the new Shape is adopted into the
+	// existing one instead, which keeps it alive.
 	std::tuple<luxrays::Shape&, luxrays::ShapeUPtr> DefineShape(luxrays::ShapeUPtr&& shape) {
+		const std::string &name = shape->GetName();
+		if (shapeDefs.IsShapeDefined(name)) {
+			luxrays::Shape &existing = shapeDefs.GetShape(name);
+			existing.AddSubshape(std::move(shape));
+			return std::make_tuple(std::ref(existing), luxrays::ShapeUPtr(nullptr));
+		}
 		return shapeDefs.DefineShape(std::move(shape));
 	}
-	// Move a mesh to another Shape handle (created on demand)
+	// Move a mesh to another Shape handle (must be defined through DefineShape)
 	void SetMeshShapeName(const std::string &meshName, const std::string &shapeName);
 	// Set the canonical vertex buffer of a shape (Buffer copy shares the
 	// storage). Used when submeshes reference the shape buffer through a
@@ -367,6 +422,37 @@ protected:
 	friend class boost::serialization::access;
 
 private:
+	// Shape parser helper (implementation detail, not a Scene method). It is
+	// called from Scene::ParseShapes to build shape-modifier Shapes and needs
+	// access to Scene's private internals: the private GetTexture accessor
+	// (used to fetch displacement maps). Declared friend.
+	friend luxrays::ShapeUPtr CreateShapeModifier(
+		Scene &scene, const std::string &shapeName, const luxrays::Properties &props,
+		const std::vector<luxrays::ShapeUPtr> *blockShapes,
+		const std::unordered_map<std::string, std::size_t> *blockIndex);
+
+	// Shape modifier category helpers (implementation details, not Scene
+	// methods). They build the result Shape(s) of a shape modifier and need
+	// access to Scene's private internals: ApplyVertexModifiers uses the
+	// private GetTexture accessor (displacement maps); ApplyMeshModifiers uses
+	// the private GetCamera accessor (adaptive subdivision, simplify). Declared
+	// friends.
+	friend luxrays::ShapeUPtr ApplyVertexModifiers(
+		Scene &scene, const luxrays::Properties &props, const std::string &shapeName,
+		const std::string &shapeType, const std::string &propName,
+		ShapeModifierSourceResolver &resolver);
+	friend std::vector<ShapeModifierUPtr> ApplyMeshModifiers(
+		Scene &scene, const luxrays::Properties &props, const std::string &shapeName,
+		const std::string &shapeType, const std::string &propName,
+		ShapeModifierSourceResolver &resolver);
+
+	// Shape modifier source-resolution helper (implementation detail, not a
+	// Scene method). Holds the ParseShapes block state and the captured Scene;
+	// its methods resolve source shape names (which may be mesh names) and fetch
+	// source Shapes. Declared friend so it can access Scene's private internals
+	// (GetTexture, GetShapes, GetExtMeshes, IsShapeDefined, IsMeshDefined).
+	friend struct ShapeModifierSourceResolver;
+
 	CameraUPtr camera;  // The scene owns the camera
 						//
 	ColorSpaceConverters colorSpaceConv;
@@ -381,10 +467,6 @@ private:
 	void ParseObjects(const luxrays::Properties &props);
 	void ParseLights(const luxrays::Properties &props);
 
-	luxrays::Spectrum GetColor(const luxrays::Property &prop);
-	TextureRef GetTexture(const luxrays::Property &prop);
-	TextureConstRef GetTexture(const luxrays::Property &prop) const;
-
 	CameraUPtr CreateCamera(const luxrays::Properties &props);
 	TextureMapping2DUPtr CreateTextureMapping2D (
 		const std::string &prefixName,
@@ -392,27 +474,47 @@ private:
 	);
 
 
+	TextureRef GetTexture(const luxrays::Property &prop);
 	TextureMapping3DUPtr CreateTextureMapping3D(const std::string &prefixName, const luxrays::Properties &props);
 	TextureUPtr CreateTexture(const std::string &texName, const luxrays::Properties &props);
 	VolumeUPtr CreateVolume(const u_int defaultVolID, const std::string &volName, const luxrays::Properties &props);
 	MaterialUPtr CreateMaterial(const u_int defaultMatID, const std::string &matName, const luxrays::Properties &props);
 
-	luxrays::ShapeUPtr CreateShapeModifier(const std::string &shapeName, const luxrays::Properties &props,
-		const std::vector<luxrays::ShapeUPtr> *blockShapes = nullptr,
-		const std::unordered_map<std::string, size_t> *blockIndex = nullptr);
-
-	// Register a triangle mesh into its Shape handle (created on demand from
-	// the mesh shape name, defaulting to the mesh name); called by DefineMesh
+	// Register a triangle mesh into its Shape handle (must already be
+	// defined through DefineShape); called by DefineMesh
 	void RegisterMeshShape(luxrays::ExtTriangleMesh &mesh);
+	// Remove a mesh from its Shape handle's submesh list; called when the
+	// mesh is replaced or deleted, so the Shape never holds a dangling
+	// reference to it
+	void UnregisterMeshShape(luxrays::ExtMesh &mesh);
+	// List the shapes of the scene (name, submesh count, and submesh names)
+	// to the log
+	void ListShapes();
+	// A parsed object definition, ready to be defined into the scene.
+	// ParseObjectDefinition() only READS the mesh/material caches (it never
+	// writes them), so it is safe to run in parallel; a pending instance or
+	// motion mesh is inserted into the mesh cache afterwards, serially, by
+	// DefineParsedObject().
+	struct PendingObject {
+		std::string objName;
+		Material *mat = nullptr;
+		std::string meshName;     // referenced mesh (plain .shape) or pending mesh name
+		ExtMeshUPtr pendingMesh;  // instance/motion mesh to define, if any
+		u_int objID = 0;
+		bool cameraInvisible = false;
+		bool holdout = false;
+		// For plain-shape objects (no pendingMesh): the SceneObject is fully
+		// built in the parallel phase A, so the serial phase B only does the
+		// cache insert
+		SceneObjectUPtr scnObj;
+	};
+	PendingObject ParseObjectDefinition(const u_int defaultObjID, const std::string &objName, const luxrays::Properties &props);
+	SceneObjectUPtr DefineParsedObject(PendingObject &p, const luxrays::Properties &props);
 	SceneObjectUPtr CreateObject(const u_int defaultObjID, const std::string &objName, const luxrays::Properties &props);
 	LightSourceUPtr CreateLightSource(const std::string &lightName, const luxrays::Properties &props);
 
 	// Create directly in cache, so result is just a reference
 	ImageMapPtr CreateEmissionMap(const std::string &propName, const luxrays::Properties &props);
-
-	// Returns the Shape owning the created inlined mesh
-	luxrays::ShapeUPtr CreateInlinedMesh(const std::string &shapeName,
-			const std::string &propName, const luxrays::Properties &props);
 
 	template<class Archive> void save(Archive &ar, const u_int version) const;
 	template<class Archive> void load(Archive &ar, const u_int version);
