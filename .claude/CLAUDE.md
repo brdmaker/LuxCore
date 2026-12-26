@@ -14,7 +14,8 @@ only there. `.claude/skills/` here holds one short pointer per skill; do not add
 - The renderer itself stays here: the newest `luxcore-cli-<date>` branch holds the binary
   (`luxcore-cli-start` in brdskills installs it). A new binary branch holds the package only.
 - Binary branches up to `luxcore-cli-2026-11-13` still carry a `skills/` copy from before the
-  move; it is stale. `luxcore-cli-2026-12-01`'s `skills/` is a pointer to brdskills.
+  move; it is stale. `luxcore-cli-2026-12-01`'s `skills/` is a pointer to brdskills; from
+  `luxcore-cli-2026-12-26` on a binary branch holds only the package and its README.
 - File every problem as a GitHub issue: the renderer, its build or binary branches here on
   brdmaker/LuxCore, skills and their scripts on brdmaker/BrdSkills (how: the brdskills README,
   "Report every problem as a GitHub issue"). This repository is public. The former `issues`
