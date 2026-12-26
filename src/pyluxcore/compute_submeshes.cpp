@@ -17,8 +17,8 @@
  ***************************************************************************/
 
 // compute_submeshes_c(): weld coincident points, find varying-data islands
-// (union-find over triangles via sorted edge occurrences, with small-island
-// merge), group triangles by (material, island), and gather the per-submesh
+// (union-find over triangles via sorted edge occurrences), pack point-disjoint
+// islands per material into submeshes, and gather the per-submesh
 // varying data (candidate sharing test, last-write-wins gathers, per-submesh
 // compaction, transform baking). The heavy stages run with the GIL released
 // and use TBB (parallel sorts, union-find, per-group payload loop).
@@ -50,10 +50,6 @@ namespace {
 // (The pybind11 signature below keeps std::vector, as pybind11 requires it.)
 template <typename T>
 using ScalableVector = std::vector<T, tbb::scalable_allocator<T>>;
-
-constexpr size_t MIN_ISLAND_TRIANGLE_COUNT = 64;
-// float(np.cos(np.deg2rad(30.0)))
-constexpr double MIN_ISLAND_MERGE_COS_ANGLE = 0.86602540378443864676;
 
 using Clock = std::chrono::steady_clock;
 
@@ -293,9 +289,11 @@ struct AttrRef {
 };
 
 struct SubmeshOut {
-	char name[64];                    // fixed buffer: no heap alloc per group
+	std::string name;                 // mesh_key can be long (object name + pointer):
+	                                  // a fixed buffer truncated the mat/island suffix,
+	                                  // making submeshes overwrite each other
 	bool points_is_name = false;      // share mode, not the first submesh
-	char points_name[64];             // name of the first submesh (share mode)
+	std::string points_name;          // name of the first submesh (share mode)
 	bool points_shared = false;       // share mode, first submesh (uses welded points)
 	ScalableVector<float> points_owned;     // compact mode
 	ScalableVector<uint32_t> triangles;     // [g, 3] flat, local indices
@@ -375,7 +373,8 @@ py::tuple compute_submeshes_c(
 	bool is_viewport_render,
 	bool use_instancing,
 	bool share_points,
-	std::string mesh_key)
+	std::string mesh_key,
+	bool columnar)
 {
 	// ---- validate shapes and grab raw pointers (GIL held) ----
 	if (vertex_points.ndim() != 2 || vertex_points.shape(1) != 3)
@@ -420,15 +419,21 @@ py::tuple compute_submeshes_c(
 	const int32_t *ev = nullptr;
 	const float *ec = nullptr;
 	size_t E = 0;
+	// NOTE: these holders must outlive the block: with forcecast, py::cast may
+	// produce a CONVERTED COPY (e.g. uint32 -> int32) owned by the holder —
+	// if the holder dies at the end of the if-block, ev/ec dangle and the
+	// crease pass reads freed memory (random OOB, data-dependent crashes)
+	py::array_t<int32_t, py::array::c_style | py::array::forcecast> ev_arr;
+	py::array_t<float, py::array::c_style | py::array::forcecast> ec_arr;
 	bool has_edge_verts = !edge_verts.is_none();
 	if (has_edge_verts) {
-		auto ev_arr = py::cast<py::array_t<int32_t, py::array::c_style | py::array::forcecast>>(edge_verts);
+		ev_arr = py::cast<py::array_t<int32_t, py::array::c_style | py::array::forcecast>>(edge_verts);
 		if (ev_arr.ndim() != 2 || ev_arr.shape(1) != 2)
 			throw std::runtime_error("compute_submeshes_c: edge_verts must be [E,2] int32");
 		E = ev_arr.shape(0);
 		ev = ev_arr.data();
 		if (!edge_crease.is_none()) {
-			auto ec_arr = py::cast<py::array_t<float, py::array::c_style | py::array::forcecast>>(edge_crease);
+			ec_arr = py::cast<py::array_t<float, py::array::c_style | py::array::forcecast>>(edge_crease);
 			if ((size_t)ec_arr.shape(0) != E)
 				throw std::runtime_error("compute_submeshes_c: edge_crease length mismatch");
 			ec = ec_arr.data();
@@ -617,71 +622,12 @@ py::tuple compute_submeshes_c(
 		}
 		R.timer.stage("union_find");
 
-		// --- merge very small islands into an adjacent island ---
-		if (T) {
-			int64_t n_islands0 = 0;
-			for (size_t t = 0; t < T; ++t)
-				n_islands0 = std::max(n_islands0, island[t] + 1);
-			ScalableVector<int64_t> island_size(n_islands0, 0);
-			for (size_t t = 0; t < T; ++t)
-				++island_size[island[t]];
-			ScalableVector<char> small(n_islands0);
-			bool any_small = false;
-			for (int64_t i = 0; i < n_islands0; ++i) {
-				small[i] = island_size[i] < (int64_t)MIN_ISLAND_TRIANGLE_COUNT;
-				any_small |= small[i];
-			}
-			if (any_small) {
-				ScalableVector<int64_t> starts;
-				starts.reserve(n_occ);
-				for (size_t i = 0; i < n_occ; ++i)
-					if (i == 0 || k_s[i] != k_s[i - 1])
-						starts.push_back((int64_t)i);
-				ScalableVector<int64_t> ends;
-				ends.reserve(starts.size());
-				for (size_t i = 1; i < starts.size(); ++i)
-					ends.push_back(starts[i] - 1);
-				ends.push_back((int64_t)n_occ - 1);
-				const size_t n_runs = starts.size();
-				ScalableVector<int64_t> isl_a(n_runs), isl_b(n_runs);
-				ScalableVector<char> adj(n_runs, 0), not_hard(n_runs, 0), any_s(n_runs, 0);
-				tbb::parallel_for(tbb::blocked_range<size_t>(0, n_runs),
-					[&](const tbb::blocked_range<size_t> &r) {
-						for (size_t i = r.begin(); i < r.end(); ++i) {
-							int64_t run_len = ends[i] - starts[i] + 1;
-							int64_t a = island[tri_of_sorted[starts[i]]];
-							int64_t b = island[tri_of_sorted[ends[i]]];
-							isl_a[i] = a;
-							isl_b[i] = b;
-							if (run_len < 2 || a == b)
-								continue;
-							adj[i] = 1;
-							const float *n1 = &ln[l_lo[order[starts[i]]] * 3];
-							const float *n2 = &ln[l_hi[order[ends[i]]] * 3];
-							float cosang = n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2];
-							not_hard[i] = cosang > MIN_ISLAND_MERGE_COS_ANGLE;
-							any_s[i] = small[a] || small[b];
-						}
-					});
-				ScalableVector<std::pair<uint32_t, uint32_t>> isl_pairs;
-				isl_pairs.reserve(n_runs);
-				for (size_t i = 0; i < n_runs; ++i)
-					if (adj[i] && any_s[i] && not_hard[i])
-						isl_pairs.emplace_back((uint32_t)isl_a[i], (uint32_t)isl_b[i]);
-				if (!isl_pairs.empty()) {
-					// np.unique(axis=0): lexicographic sort + dedupe
-					std::sort(isl_pairs.begin(), isl_pairs.end());
-					isl_pairs.erase(std::unique(isl_pairs.begin(), isl_pairs.end()), isl_pairs.end());
-					ScalableVector<slg::equiv::Relation> rel;
-					rel.reserve(isl_pairs.size());
-					for (auto &p : isl_pairs)
-						rel.emplace_back(p.first, p.second);
-					ScalableVector<uint32_t> isl_map = island_union_find_labels((size_t)n_islands0, rel);
-					for (size_t t = 0; t < T; ++t)
-						island[t] = isl_map[island[t]];
-				}
-			}
-		}
+		// NOTE: no small-island merge here. Islands are connected components
+		// over shared edges with identical UV/normal signatures, so two
+		// adjacent islands always differ in varying data on their shared
+		// edge; merging them would make the per-point last-write-wins gather
+		// overwrite one side's UVs/normals (visible texture corruption).
+		// The submesh-count control is the disjoint-point packing below.
 		R.timer.stage("islands");
 
 		// loop island
@@ -699,7 +645,63 @@ py::tuple compute_submeshes_c(
 				n_islands = std::max(n_islands, island[t] + 1);
 		R.timer.stage("loop_island");
 
-		// --- group triangles by (material, island) ---
+		// --- pack point-disjoint islands into the same submesh ---
+		// Islands that share no welded point have no varying-data conflict
+		// (the per-point gathers below never write the same point from two
+		// packed islands), so they can live in one submesh. Islands sharing
+		// a welded point stay in separate submeshes: their signatures differ
+		// on the shared edge and packing them would corrupt UVs/normals via
+		// the last-write-wins gather. Greedy coloring of the "shares a
+		// welded point" graph over (material, island) nodes — conflicts are
+		// only relevant within the same material, since submeshes are per
+		// material.
+		ScalableVector<int64_t> pack(T);
+		int64_t n_packs = 1;
+		if (T) {
+			int64_t max_mat = 0;
+			for (size_t t = 0; t < T; ++t)
+				max_mat = std::max(max_mat, (int64_t)mats[t]);
+			// per-island welded points, per-point (island, mat) incidences
+			ScalableVector<ScalableVector<int64_t>> island_points(n_islands);
+			ScalableVector<ScalableVector<std::pair<int64_t, uint32_t>>> point_islands(P);
+			for (size_t l = 0; l < L; ++l) {
+				const size_t t = (size_t)tri_of_loop[l];
+				const int64_t isl = island[t];
+				const int64_t p = loop_welded[l];
+				island_points[isl].push_back(p);
+				point_islands[p].emplace_back(isl, mats[t]);
+			}
+			const int64_t n_keys = (max_mat + 1) * n_islands;
+			ScalableVector<int64_t> color(n_keys, -1);
+			ScalableVector<char> forbidden;
+			for (size_t t = 0; t < T; ++t) {
+				const uint32_t mat = mats[t];
+				const int64_t key = (int64_t)mat * n_islands + island[t];
+				if (color[key] >= 0)
+					continue;
+				if ((int64_t)forbidden.size() < n_packs)
+					forbidden.resize(n_packs, 0);
+				std::fill(forbidden.begin(), forbidden.begin() + n_packs, 0);
+				for (int64_t p : island_points[island[t]])
+					for (const auto &pm : point_islands[p])
+						if (pm.second == mat) {
+							const int64_t c = color[(int64_t)pm.second * n_islands + pm.first];
+							if (c >= 0 && c < (int64_t)forbidden.size())
+								forbidden[c] = 1;
+						}
+				int64_t c = 0;
+				while (c < n_packs && forbidden[c])
+					++c;
+				color[key] = c;
+				if (c == n_packs)
+					++n_packs;
+			}
+			for (size_t t = 0; t < T; ++t)
+				pack[t] = color[(int64_t)mats[t] * n_islands + island[t]];
+		}
+		R.timer.stage("pack");
+
+		// --- group triangles by (material, pack) ---
 		// one sort of tri_key + split by boundary: members end up in ascending
 		// triangle order within each group, groups in ascending key order
 		// (same as np.unique(return_inverse) + argsort/nonzero in numpy)
@@ -708,7 +710,7 @@ py::tuple compute_submeshes_c(
 			tbb::parallel_for(tbb::blocked_range<size_t>(0, T),
 				[&](const tbb::blocked_range<size_t> &r) {
 					for (size_t t = r.begin(); t < r.end(); ++t)
-						tri_key[t] = (int64_t)mats[t] * n_islands + island[t];
+						tri_key[t] = (int64_t)mats[t] * n_packs + pack[t];
 				});
 		}
 		ScalableVector<int64_t> g_order = T ? argsort1<int64_t>(tri_key.data(), T) : ScalableVector<int64_t>();
@@ -849,8 +851,8 @@ py::tuple compute_submeshes_c(
 			[&](const tbb::blocked_range<size_t> &gr) {
 				for (size_t g = gr.begin(); g < gr.end(); ++g) {
 					int64_t gkey = group_key[g];
-					uint32_t mat = (uint32_t)(gkey / n_islands);
-					uint32_t isl = (uint32_t)(gkey % n_islands);
+					uint32_t mat = (uint32_t)(gkey / n_packs);
+					uint32_t isl = (uint32_t)(gkey % n_packs);
 					int64_t g_start = group_start[g];
 					int64_t g_end = (g + 1 < G) ? group_start[g + 1] : (int64_t)T;
 					size_t g_n = (size_t)(g_end - g_start);
@@ -859,7 +861,9 @@ py::tuple compute_submeshes_c(
 					sm.uvs.reserve(n_uv);
 					sm.colors.reserve(color_attrs.size());
 					sm.alphas.reserve(color_attrs.size());
-					snprintf(sm.name, sizeof(sm.name), "%s%03ui%03u", mesh_key.c_str(), mat, isl);
+					char suffix[16];
+				snprintf(suffix, sizeof(suffix), "%03ui%03u", mat, isl);
+				sm.name = mesh_key + suffix;
 					sm.mat = mat;
 					sm.slot = (int)g + 1;
 					sm.normals_pretransformed = normals_pretransformed;
@@ -935,7 +939,7 @@ py::tuple compute_submeshes_c(
 								std::memcpy(sm.transform, mesh_transform, sizeof(sm.transform));
 						} else {
 							sm.points_is_name = true;
-							std::strncpy(sm.points_name, R.submeshes[0].name, sizeof(sm.points_name) - 1);
+							sm.points_name = R.submeshes[0].name;
 						}
 						sm.has_creases = has_edge_verts;
 						if (sm.has_creases) {
@@ -1016,12 +1020,141 @@ py::tuple compute_submeshes_c(
 		return wrap_owned_buf<float>(std::move(ref.owned), {(py::ssize_t)P, (py::ssize_t)k});
 	};
 
+	py::dict info;
+	info["duration"] = R.duration;
+	info["num_points"] = (py::ssize_t)R.num_points;
+	info["num_raw"] = (py::ssize_t)R.num_raw;
+	py::dict stages;
+	for (auto &s : R.timer.stages)
+		stages[s.first.c_str()] = s.second;
+	info["stages"] = stages;
+
+	const size_t G = R.submeshes.size();
+
+	if (columnar) {
+		// Columnar result: one flat buffer per attribute kind plus per-submesh
+		// offsets, instead of one dict (with ~8 numpy arrays) per submesh.
+		// Scene.DefineShapeExt accepts this form directly; it avoids a pybind
+		// round-trip per submesh in both directions (e.g. 202k dicts -> ~10
+		// arrays for an object exported as hundreds of thousands of parts)
+		py::dict col;
+		col["columnar"] = true;
+
+		py::list names;
+		py::array_t<int32_t> mats((py::ssize_t)G), slots((py::ssize_t)G);
+		auto mats_u = mats.mutable_unchecked<1>();
+		auto slots_u = slots.mutable_unchecked<1>();
+		for (size_t g = 0; g < G; ++g) {
+			names.append(py::cast(R.submeshes[g].name));
+			mats_u(g) = (int32_t)R.submeshes[g].mat;
+			slots_u(g) = (int32_t)R.submeshes[g].slot;
+		}
+
+		size_t total_tri = 0, total_rows = 0, total_vi = 0;
+		for (auto &sm : R.submeshes) {
+			total_tri += sm.triangles.size();
+			total_rows += sm.n_points;
+			total_vi += sm.vertex_indices.size();
+		}
+		py::array_t<uint32_t> triangles((py::ssize_t)total_tri);
+		py::array_t<int64_t> tri_off((py::ssize_t)(G + 1));
+		py::array_t<int64_t> row_off((py::ssize_t)(G + 1));
+		py::array_t<uint32_t> vindices((py::ssize_t)total_vi);
+		py::array_t<int64_t> vi_off((py::ssize_t)(G + 1));
+		py::array_t<float> normals((py::ssize_t)(total_rows * 3));
+		const size_t n_uv = G ? R.submeshes[0].uvs.size() : 0;
+		const size_t n_col = G ? R.submeshes[0].colors.size() : 0;
+		std::vector<py::array_t<float>> uv_layers(n_uv), col_layers(n_col), alpha_layers(n_col);
+		for (size_t u = 0; u < n_uv; ++u) uv_layers[u] = py::array_t<float>((py::ssize_t)(total_rows * 2));
+		for (size_t c = 0; c < n_col; ++c) {
+			col_layers[c] = py::array_t<float>((py::ssize_t)(total_rows * 3));
+			alpha_layers[c] = py::array_t<float>((py::ssize_t)total_rows);
+		}
+		py::array_t<float> points;
+		if (!share_points)
+			points = py::array_t<float>((py::ssize_t)(total_rows * 3));
+
+		uint32_t *tri_ptr = triangles.mutable_data();
+		int64_t *tri_off_ptr = tri_off.mutable_data();
+		int64_t *row_off_ptr = row_off.mutable_data();
+		uint32_t *vi_ptr = vindices.mutable_data();
+		int64_t *vi_off_ptr = vi_off.mutable_data();
+		float *nrm_ptr = normals.mutable_data();
+		std::vector<float *> uv_ptrs(n_uv), col_ptrs(n_col), alpha_ptrs(n_col);
+		for (size_t u = 0; u < n_uv; ++u) uv_ptrs[u] = uv_layers[u].mutable_data();
+		for (size_t c = 0; c < n_col; ++c) {
+			col_ptrs[c] = col_layers[c].mutable_data();
+			alpha_ptrs[c] = alpha_layers[c].mutable_data();
+		}
+		float *pts_ptr = share_points ? nullptr : points.mutable_data();
+
+		int64_t tri_acc = 0, row_acc = 0, vi_acc = 0;
+		for (size_t g = 0; g < G; ++g) {
+			auto &sm = R.submeshes[g];
+			tri_off_ptr[g] = tri_acc;
+			row_off_ptr[g] = row_acc;
+			vi_off_ptr[g] = vi_acc;
+			std::memcpy(tri_ptr + tri_acc, sm.triangles.data(), sm.triangles.size() * sizeof(uint32_t));
+			tri_acc += (int64_t)sm.triangles.size();
+			std::memcpy(vi_ptr + vi_acc, sm.vertex_indices.data(), sm.vertex_indices.size() * sizeof(uint32_t));
+			vi_acc += (int64_t)sm.vertex_indices.size();
+			std::memcpy(nrm_ptr + row_acc * 3, sm.normals.owned.get(), sm.n_points * 3 * sizeof(float));
+			for (size_t u = 0; u < n_uv; ++u)
+				std::memcpy(uv_ptrs[u] + row_acc * 2, sm.uvs[u].owned.get(), sm.n_points * 2 * sizeof(float));
+			for (size_t c = 0; c < n_col; ++c) {
+				std::memcpy(col_ptrs[c] + row_acc * 3, sm.colors[c].owned.get(), sm.n_points * 3 * sizeof(float));
+				std::memcpy(alpha_ptrs[c] + row_acc, sm.alphas[c].owned.get(), sm.n_points * sizeof(float));
+			}
+			if (!share_points)
+				std::memcpy(pts_ptr + row_acc * 3, sm.points_owned.data(), sm.n_points * 3 * sizeof(float));
+			row_acc += (int64_t)sm.n_points;
+		}
+		tri_off_ptr[G] = tri_acc;
+		row_off_ptr[G] = row_acc;
+		vi_off_ptr[G] = vi_acc;
+
+		col["names"] = names;
+		col["mats"] = mats;
+		col["slots"] = slots;
+		col["triangles"] = triangles;
+		col["tri_offsets"] = tri_off;
+		col["row_offsets"] = row_off;
+		col["vertex_indices"] = vindices;
+		col["vi_offsets"] = vi_off;
+		col["normals"] = normals;
+		py::list uvs_l, cols_l, alphas_l;
+		for (auto &a : uv_layers) uvs_l.append(a);
+		for (auto &a : col_layers) cols_l.append(a);
+		for (auto &a : alpha_layers) alphas_l.append(a);
+		col["uvs"] = uvs_l;
+		col["colors"] = cols_l;
+		col["alphas"] = alphas_l;
+		col["points"] = share_points ? py::object(welded_arr) : py::object(points);
+		col["share_points"] = share_points;
+		if (G && R.submeshes[0].has_transform)
+			col["transformation"] = wrap_owned<float>(
+				ScalableVector<float>(R.submeshes[0].transform, R.submeshes[0].transform + 16), {4, 4});
+		else
+			col["transformation"] = py::none();
+		if (G && R.submeshes[0].has_creases) {
+			col["crease_pairs"] = wrap_owned<uint32_t>(std::move(R.submeshes[0].crease_pairs),
+				{(py::ssize_t)R.submeshes[0].crease_pairs.size()});
+			col["crease_weights"] = wrap_owned<float>(std::move(R.submeshes[0].crease_weights),
+				{(py::ssize_t)R.submeshes[0].crease_weights.size()});
+		} else {
+			col["crease_pairs"] = py::none();
+			col["crease_weights"] = py::none();
+		}
+		col["normals_pretransformed"] = G ? R.submeshes[0].normals_pretransformed : false;
+		return py::make_tuple(col, info);
+	}
+
 	py::list payloads;
 	for (auto &sm : R.submeshes) {
 		py::dict d;
 		d["name"] = sm.name;
 		if (sm.points_is_name)
-			d["points"] = py::str(sm.points_name);
+			d["points"] = py::cast(sm.points_name);
 		else if (sm.points_shared)
 			d["points"] = welded_arr;
 		else
@@ -1060,15 +1193,6 @@ py::tuple compute_submeshes_c(
 		d["slot"] = sm.slot;
 		payloads.append(d);
 	}
-
-	py::dict info;
-	info["duration"] = R.duration;
-	info["num_points"] = (py::ssize_t)R.num_points;
-	info["num_raw"] = (py::ssize_t)R.num_raw;
-	py::dict stages;
-	for (auto &s : R.timer.stages)
-		stages[s.first.c_str()] = s.second;
-	info["stages"] = stages;
 
 	return py::make_tuple(payloads, info);
 }

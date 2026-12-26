@@ -30,9 +30,7 @@ URL_SUFFIXES = {
     "Windows-X64": "windows-2022",
     "Windows-ARM64": "windows-11-arm",
     "macOS-ARM64": "macos-15-arm64",
-    "macOS-X64": "macos-15-intel",
 }
-
 
 def logger_step(step):
     """Log a new step."""
@@ -59,10 +57,11 @@ def find_platform():
         machine = platform.machine()
         if machine == "arm64":
             res = "macOS-ARM64"
-        elif machine == "x86_64":
-            res = "macOS-X64"
         else:
-            raise RuntimeError(f"Unknown machine for MacOS: '{machine}'")
+            raise RuntimeError(
+                f"Unknown or unsupported machine for MacOS: '{machine}' "
+                "(macOS Intel / x86_64 is no longer supported; use an Apple Silicon Mac)"
+            )
     else:
         raise RuntimeError(f"Unknown system '{system}'")
     return res
@@ -71,20 +70,29 @@ def find_platform():
 def build_url(
     user,
     release,
+    repo="LuxCoreDeps",
+    asset_prefix="luxcore-deps",
+    suffixes=None,
 ):
     """Build the url to download from."""
-    suffix = URL_SUFFIXES[find_platform()]
+    suffixes = suffixes or URL_SUFFIXES
+    platform = find_platform()
+    if platform not in suffixes:
+        raise RuntimeError(
+            f"No {repo} release asset for platform '{platform}'"
+        )
+    suffix = suffixes[platform]
     if not user:
         user = "LuxCoreRender"
 
     url = (
         "https://github.com",
         user,
-        "LuxCoreDeps",
+        repo,
         "releases",
         "download",
         f"v{release}",
-        f"luxcore-deps-{suffix}.zip",
+        f"{asset_prefix}-{suffix}.zip",
     )
 
     return "/".join(url)
@@ -136,6 +144,7 @@ def run_conan(
 def download(
     url,
     destdir,
+    owner="LuxCoreRender",
 ):
     """Download file from url into destdir."""
     # Download artifact
@@ -177,7 +186,7 @@ def download(
             gh_app,
             "attestation",
             "verify",
-            "-oLuxCoreRender",
+            f"-o{owner}",
             "--format",
             "json",
             filepath,
@@ -476,6 +485,7 @@ def main(
             download(
                 url,
                 tmpdir,
+                owner=user,
             )
         else:
             logger.info(
@@ -502,7 +512,6 @@ def main(
                 tmpdir / "conan-cache-save.tgz",
             ],
         )
-
         # Check
         logger_step("Checking integrity")
         res = run_conan(["cache", "check-integrity", "*"])

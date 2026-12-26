@@ -4,8 +4,7 @@
 
 # The OpenCL kernel source files (relative to the project root). They are
 # used by the main build (see src/luxrays/CMakeLists.txt and
-# src/slg/CMakeLists.txt) and by the dependency-free SPIR-V bake project
-# (build-system/spirv).
+# src/slg/CMakeLists.txt).
 
 set(LUXRAYS_KERNELS
     include/luxrays/luxrays_types.cl
@@ -61,6 +60,7 @@ set(SLG_KERNELS
     include/slg/engines/pathoclbase/kernels/pathoclbase_datatypes.cl
     include/slg/engines/pathoclbase/kernels/pathoclbase_funcs.cl
     include/slg/engines/pathoclbase/kernels/pathoclbase_kernels_micro.cl
+    include/slg/engines/pathoclbase/kernels/pathoclbase_kernels_compaction.cl
     include/slg/engines/pathtracer_types.cl
     include/slg/film/film_types.cl
     include/slg/film/film_funcs.cl
@@ -177,11 +177,3 @@ set(SLG_KERNELS
     include/slg/volumes/volume_funcs.cl
 )
 
-# The SPIR-V bake variants: (render engine, platform vendor) pairs. The
-# names must match the ones used by the spirv-baker tool (see
-# src/slg/kernels/spirvbaker.cpp).
-set(SPIRV_VARIANTS
-  pathocl_generic pathocl_amd pathocl_nvidia
-  tilepathocl_generic tilepathocl_amd tilepathocl_nvidia
-  rtpathocl_generic rtpathocl_amd rtpathocl_nvidia
-)

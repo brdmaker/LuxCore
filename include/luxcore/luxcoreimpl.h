@@ -391,6 +391,21 @@ public:
 		const std::string &srcObjName, const std::string &dstObjNamePrefix,
 		const unsigned int count, const float *transMat, const unsigned int *objectIDs
 	);
+	void DuplicateObjects(
+		const std::vector<std::string> &srcObjNames, const std::string &dstObjNameSuffix,
+		const unsigned int count, const float *transMat, const unsigned int *objectIDs
+	);
+	// Multi-group version: duplicates several groups of source objects in one
+	// call, so the cache reserve and the index FinalizeBulk happen once for
+	// the whole batch instead of once per group (the per-call fixed cost
+	// dominated on scenes with hundreds of dupli groups)
+	void DuplicateObjectsMulti(
+		const std::vector<std::vector<std::string>> &srcObjNamesList,
+		const std::string &dstObjNameSuffix,
+		const std::vector<unsigned int> &counts,
+		const std::vector<const float *> &transMatsList,
+		const std::vector<const unsigned int *> &objectIDsList
+	);
 	void DuplicateObject(
 		const std::string &srcObjName, const std::string &dstObjName,
 		const unsigned int steps, const float *times, const float *transMats,
@@ -440,9 +455,9 @@ public:
 
 	// Note: this method is not part of LuxCore API and it is used only internally
 	void DefineMesh(luxrays::ExtTriangleMeshUPtr&& mesh);
-	// Define a mesh together with the Shape it is built on (adopted into the
-	// scene shape definitions)
-	void DefineMesh(luxrays::ExtTriangleMeshUPtr&& mesh, luxrays::ShapeUPtr&& shape);
+	// Define a Shape handle the meshes reference (not part of LuxCore API,
+	// used only internally)
+	void DefineShape(luxrays::ShapeUPtr&& shape);
 
 	static luxrays::VertexBuffer AllocVerticesBuffer(const unsigned int meshVertCount);
 	static luxrays::TriangleBuffer AllocTrianglesBuffer(const unsigned int meshTriCount);
